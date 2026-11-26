@@ -1,0 +1,7 @@
+datos/
+espacios/
+equipo/
+node_modules/
+.DS_Store
+_to_delete/
+*.log

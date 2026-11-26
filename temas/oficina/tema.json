@@ -1,0 +1,107 @@
+{
+  "id": "oficina",
+  "nombre": "Oficina",
+  "descripcion": "Una oficina moderna de vidrio y madera, sin personajes ni referencias: tú le pones nombre a tu equipo.",
+  "version": "1.0.0",
+  "autor": "Agent Workspace",
+  "licencia": "MIT",
+  "vocabulario": {
+    "oficina": "oficina",
+    "la_oficina": "la oficina",
+    "a_la_oficina": "a la oficina",
+    "de_la_oficina": "de la oficina",
+    "peticion": "petición",
+    "peticiones": "peticiones",
+    "nueva_peticion": "Nueva petición",
+    "enviar": "Enviar petición",
+    "encargo": "encargo",
+    "encargos": "encargos",
+    "entrega": "entrega",
+    "agente": "agente",
+    "agentes": "agentes",
+    "director": "director",
+    "equipo": "equipo"
+  },
+  "textos": {
+    "recepcion": "Recepción",
+    "plaza": "Plaza",
+    "reuniones": "Sala de reuniones",
+    "servidores": "Sala de servidores",
+    "oficina": "Oficina",
+    "oficina_de": "Oficina de {nombre}"
+  },
+  "paleta": {
+    "baseLado": "#9AA6B4",
+    "pasillo": "#E9EDF1",
+    "muro": "#F7F8FA",
+    "vidrio": "#BFD9EC",
+    "marco": "#6F8195",
+    "madera": "#D9C3A0",
+    "maderaOscura": "#9A774F",
+    "pisoMadera": "#E7D8BF",
+    "deck": "#DCC7A4",
+    "mostrador": "#EEF1F4",
+    "metal": "#7D8896",
+    "silla": "#3F4958",
+    "pantallaApagada": "#26303C",
+    "planta": "#4F9D69",
+    "plantaClara": "#6DB784",
+    "maceta": "#C8B8A6",
+    "concreto": "#C9CFD6",
+    "estante": "#E3D6C2",
+    "sofa": "#56657F",
+    "sofaCalido": "#B97A57",
+    "blanco": "#F7F8FA",
+    "rack": "#323B49",
+    "pisoTecnico": "#D3DAE2",
+    "pisoPiedra": "#E6E8EB",
+    "alfombraGris": "#C9CED8",
+    "luzCalida": "#FFD49A",
+    "luzFria": "#8FB5FF",
+    "sillaReunion": "#5B6CFF"
+  },
+  "personajes": {
+    "pieles": [
+      "#F1C9A5",
+      "#E0AC83",
+      "#C68A62",
+      "#9C6B4B",
+      "#F5D3B8",
+      "#D79F7A"
+    ],
+    "pelos": [
+      "#2B2420",
+      "#5A3A28",
+      "#1E1B1A",
+      "#7A5537",
+      "#3B3A3F",
+      "#A0703F"
+    ],
+    "peinados": [
+      "corto",
+      "copete",
+      "flequillo",
+      "rizado",
+      "largo",
+      "coleta",
+      "mono"
+    ],
+    "accesorios": [
+      "ninguno",
+      "lentes",
+      "audifonos",
+      "gafete",
+      "ninguno",
+      "barba"
+    ],
+    "prendas": [
+      "sueter",
+      "camisa"
+    ],
+    "saco": "#2F3848"
+  },
+  "escena": {
+    "centro": "arbol",
+    "estilo": "oficina"
+  }
+}

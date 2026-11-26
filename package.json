@@ -1,0 +1,24 @@
+{
+  "name": "agent-workspace",
+  "version": "0.2.0",
+  "description": "Oficina isométrica donde conviven, se delegan trabajo y se ven trabajar agentes de IA (Claude Code, Codex, Gemini, Antigravity o una API).",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "Santiago Buendia",
+  "engines": {
+    "node": ">=20.3"
+  },
+  "scripts": {
+    "start": "node servidor/index.mjs",
+    "oficina": "node scripts/oficina.mjs",
+    "instalar": "node scripts/oficina.mjs instalar",
+    "simulado": "node servidor/index.mjs --simulado",
+    "configurar": "node scripts/configurar.mjs",
+    "init": "node scripts/init.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "enlace": "node scripts/enlace.mjs",
+    "test": "node scripts/pruebas.mjs",
+    "exportar": "node scripts/exportar.mjs"
+  }
+}
