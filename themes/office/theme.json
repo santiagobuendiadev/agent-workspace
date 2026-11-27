@@ -1,0 +1,107 @@
+{
+  "id": "office",
+  "name": "Oficina",
+  "description": "Una oficina moderna de vidrio y madera, sin personajes ni referencias: tú le pones nombre a tu equipo.",
+  "version": "1.0.0",
+  "author": "Agent Workspace",
+  "license": "MIT",
+  "vocabulary": {
+    "office": "oficina",
+    "the_office": "la oficina",
+    "to_the_office": "a la oficina",
+    "of_the_office": "de la oficina",
+    "request": "petición",
+    "requests": "peticiones",
+    "new_request": "Nueva petición",
+    "send": "Enviar petición",
+    "assignment": "encargo",
+    "assignments": "encargos",
+    "delivery": "entrega",
+    "agent": "agente",
+    "agents": "agentes",
+    "director": "director",
+    "team": "equipo"
+  },
+  "texts": {
+    "reception": "Recepción",
+    "plaza": "Plaza",
+    "meetings": "Sala de reuniones",
+    "servers": "Sala de servidores",
+    "office": "Oficina",
+    "office_of": "Oficina de {name}"
+  },
+  "palette": {
+    "sideBase": "#9AA6B4",
+    "hallway": "#E9EDF1",
+    "wall": "#F7F8FA",
+    "glass": "#BFD9EC",
+    "frame": "#6F8195",
+    "wood": "#D9C3A0",
+    "darkWood": "#9A774F",
+    "woodFloor": "#E7D8BF",
+    "deck": "#DCC7A4",
+    "frontDesk": "#EEF1F4",
+    "metal": "#7D8896",
+    "chair": "#3F4958",
+    "offScreen": "#26303C",
+    "plant": "#4F9D69",
+    "clearPlant": "#6DB784",
+    "pot": "#C8B8A6",
+    "concrete": "#C9CFD6",
+    "shelf": "#E3D6C2",
+    "sofa": "#56657F",
+    "warmSofa": "#B97A57",
+    "white": "#F7F8FA",
+    "rack": "#323B49",
+    "technicalFloor": "#D3DAE2",
+    "stoneFloor": "#E6E8EB",
+    "grayRug": "#C9CED8",
+    "warmLight": "#FFD49A",
+    "coldLight": "#8FB5FF",
+    "meetingChair": "#5B6CFF"
+  },
+  "characters": {
+    "skins": [
+      "#F1C9A5",
+      "#E0AC83",
+      "#C68A62",
+      "#9C6B4B",
+      "#F5D3B8",
+      "#D79F7A"
+    ],
+    "hairs": [
+      "#2B2420",
+      "#5A3A28",
+      "#1E1B1A",
+      "#7A5537",
+      "#3B3A3F",
+      "#A0703F"
+    ],
+    "hairstyles": [
+      "short",
+      "quiff",
+      "bangs",
+      "curly",
+      "long",
+      "ponytail",
+      "bun"
+    ],
+    "accessories": [
+      "none",
+      "glasses",
+      "headphones",
+      "badge",
+      "none",
+      "beard"
+    ],
+    "outfits": [
+      "sweater",
+      "shirt"
+    ],
+    "blazer": "#2F3848"
+  },
+  "scene": {
+    "center": "tree",
+    "style": "office"
+  }
+}

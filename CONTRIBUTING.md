@@ -1,38 +1,41 @@
-# Cómo contribuir
+# How to contribute
 
-¡Gracias por querer sumar! Antes de empezar:
+Thanks for wanting to help! Before you start:
 
-1. `npm test` debe pasar (no hay dependencias que instalar).
-2. Prueba tu cambio en modo simulado (`npm run simulado`) y, si toca a los
-   agentes de verdad, con un ensayo.
-3. Un cambio por pull request, con una descripción corta de qué y por qué.
+1. `npm test` must pass (there are no dependencies to install).
+2. Try your change in simulated mode (`npm run simulated`) and, if it touches
+   the real agents, with a rehearsal.
+3. One change per pull request, with a short description of what and why.
 
-## Lo que más ayuda
+## What helps the most
 
-- **Temas nuevos** en `temas/<id>/tema.json` (formato en
-  [docs/temas.md](docs/temas.md)).
-- Traducciones de la interfaz y la documentación.
-- Plantillas de equipo para `npm run init` en `scripts/init.mjs`.
-- Pruebas para casos que hoy no se cubren.
+- **New themes** in `themes/<id>/theme.json` (format in
+  [docs/themes.md](docs/themes.md)).
+- Translations of the interface and the documentation.
+- Team templates for `npm run init` in `scripts/init.mjs`.
+- Tests for cases that are not covered today.
 
-## Reglas para los temas
+## Rules for themes
 
-- Nada de personajes, nombres, logos, uniformes ni escenarios reconocibles de
-  franquicias o marcas (películas, series, cómics, videojuegos, empresas). Los
-  temas son por género: una base de héroes, una academia de magia, una
-  estación espacial, con lo propio de cada una. Una prueba revisa los nombres
-  más comunes, pero la responsabilidad es de quien aporta.
-- Colores con contraste suficiente para leer las etiquetas de día y de noche.
-- El tema solo cambia apariencia y palabras; nunca permisos ni proceso.
+- No characters, names, logos, uniforms or recognizable settings from
+  franchises or brands (films, series, comics, video games, companies). Themes
+  are by genre: a hero base, a magic academy, a space station, with what is
+  their own. A test checks the most common names, but the responsibility lies
+  with whoever contributes.
+- Colors with enough contrast to read the labels by day and by night.
+- The theme only changes looks and words; never permissions or process.
 
-## Reglas para el código
+## Rules for the code
 
-- Sin dependencias nuevas: Node puro y una página web sin librerías.
-- Lo que cambie permisos, rutas o lo que ve un agente necesita su prueba en
-  `pruebas/`. Si es un tema de seguridad, lee antes [SECURITY.md](SECURITY.md).
-- Textos para personas en español claro, como el resto de la interfaz.
+- No new dependencies: plain Node and a web page with no libraries.
+- Code, file names, data fields and comments in English. Text for people (the
+  interface, terminal messages and the agents' prompts) in clear Spanish, like
+  the rest of the interface.
+- Whatever changes permissions, paths or what an agent sees needs its test in
+  `tests/`. If it is a security matter, read [SECURITY.md](SECURITY.md) first.
 
-## Tu equipo no se sube
+## Your team is not uploaded
 
-`equipo/` y `datos/` están en `.gitignore`: ahí van tus agentes, manuales,
-herramientas y peticiones. No los incluyas en un pull request.
+`team/`, `data/` and `workspaces/` are in `.gitignore`: your agents, manuals,
+tools, requests and their work live there. Do not include them in a pull
+request.

@@ -1,6 +1,6 @@
 {
   "name": "agent-workspace",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Oficina isométrica donde conviven, se delegan trabajo y se ven trabajar agentes de IA (Claude Code, Codex, Gemini, Antigravity o una API).",
   "private": true,
   "type": "module",
@@ -10,15 +10,21 @@
     "node": ">=20.3"
   },
   "scripts": {
-    "start": "node servidor/index.mjs",
-    "oficina": "node scripts/oficina.mjs",
-    "instalar": "node scripts/oficina.mjs instalar",
-    "simulado": "node servidor/index.mjs --simulado",
-    "configurar": "node scripts/configurar.mjs",
+    "start": "node server/index.mjs",
+    "office": "node scripts/office.mjs",
+    "install-command": "node scripts/office.mjs install",
+    "simulated": "node server/index.mjs --simulated",
+    "setup": "node scripts/setup.mjs",
     "init": "node scripts/init.mjs",
     "doctor": "node scripts/doctor.mjs",
-    "enlace": "node scripts/enlace.mjs",
-    "test": "node scripts/pruebas.mjs",
-    "exportar": "node scripts/exportar.mjs"
+    "link": "node scripts/link.mjs",
+    "test": "node scripts/run-tests.mjs",
+    "export": "node scripts/export.mjs",
+    "oficina": "node scripts/office.mjs",
+    "instalar": "node scripts/office.mjs install",
+    "simulado": "node server/index.mjs --simulated",
+    "configurar": "node scripts/setup.mjs",
+    "enlace": "node scripts/link.mjs",
+    "exportar": "node scripts/export.mjs"
   }
 }

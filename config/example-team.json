@@ -1,0 +1,149 @@
+{
+  "office": {
+    "name": "Mi oficina",
+    "company": "",
+    "person": "",
+    "theme": "office",
+    "examples": [
+      "Resume las notas de la reunión",
+      "Compara tres apps para agendar citas",
+      "Escribe un post sobre el lanzamiento"
+    ]
+  },
+  "server": {
+    "port": 4700,
+    "host": "127.0.0.1"
+  },
+  "engine": {
+    "type": "claude-code",
+    "binary": "claude",
+    "permission_mode": "acceptEdits",
+    "max_turns": 40,
+    "max_minutes": 30,
+    "tools": [
+      "Read",
+      "Bash(ls:*)",
+      "Bash(wc:*)",
+      "Bash(grep:*)",
+      "Skill",
+      "ToolSearch",
+      "Write",
+      "Edit"
+    ]
+  },
+  "concurrency": {
+    "global": 2
+  },
+  "allowed_roots": [
+    "~/Proyectos"
+  ],
+  "default_coordinator": "coordination",
+  "areas": [
+    {
+      "id": "leadership",
+      "name": "Coordinación",
+      "color": "#5B6CFF",
+      "type": "leadership"
+    },
+    {
+      "id": "content",
+      "name": "Contenido",
+      "color": "#E8613C",
+      "type": "department"
+    },
+    {
+      "id": "operations",
+      "name": "Operaciones",
+      "color": "#7A869A",
+      "type": "operations"
+    }
+  ],
+  "agents": [
+    {
+      "id": "coordination",
+      "name": "Ana",
+      "role": "Coordinadora",
+      "area": "leadership",
+      "coordinator": true,
+      "delegates_to": "*",
+      "model": "sonnet",
+      "description": "Recibe las peticiones y las reparte con los menos pasos posibles.",
+      "instructions": "Si basta una persona del equipo, encárgaselo directo. Reparte entre varias solo cuando haga falta, y al consolidar sé breve."
+    },
+    {
+      "id": "research",
+      "name": "Bruno",
+      "role": "Investigador",
+      "area": "content",
+      "description": "Busca y compara información en la web y la deja resumida con sus fuentes.",
+      "tools": [
+        "Read",
+        "Bash(ls:*)",
+        "Bash(wc:*)",
+        "Bash(grep:*)",
+        "Skill",
+        "ToolSearch",
+        "Write",
+        "Edit",
+        "WebSearch",
+        "WebFetch"
+      ],
+      "instructions": "Cita cada fuente con su enlace. Si dos fuentes no coinciden, dilo."
+    },
+    {
+      "id": "writing",
+      "name": "Carla",
+      "role": "Redactora",
+      "area": "content",
+      "description": "Escribe textos claros a partir de lo que le pasan: resúmenes, posts, correos.",
+      "tools": [
+        "Read",
+        "Bash(ls:*)",
+        "Bash(wc:*)",
+        "Bash(grep:*)",
+        "Skill",
+        "ToolSearch",
+        "Write",
+        "Edit"
+      ]
+    },
+    {
+      "id": "review",
+      "name": "Diego",
+      "role": "Revisor",
+      "area": "content",
+      "description": "Revisa ortografía, tono y datos de lo que hizo el equipo. Solo lee: no cambia archivos.",
+      "tools": [
+        "Read",
+        "Bash(ls:*)",
+        "Bash(wc:*)",
+        "Bash(grep:*)",
+        "Skill",
+        "ToolSearch"
+      ]
+    },
+    {
+      "id": "assistant",
+      "name": "Asistente",
+      "role": "Tareas programadas sin IA",
+      "area": "operations",
+      "type": "automaton",
+      "description": "Corre los recordatorios, revisiones de webs y comandos del catálogo. No usa IA."
+    }
+  ],
+  "commands": [
+    {
+      "id": "disk-space",
+      "name": "Espacio en disco",
+      "description": "Muestra cuánto espacio queda en el disco.",
+      "command": [
+        "df",
+        "-h",
+        "/"
+      ],
+      "max_seconds": 30
+    }
+  ],
+  "jobs": [],
+  "known_folders": {}
+}

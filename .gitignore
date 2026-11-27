@@ -1,6 +1,11 @@
+# Your team, your data and your agents' work stay on your computer.
+team/
+data/
+workspaces/
+# The same folders as named before 0.3 (renamed on the first start).
+equipo/
 datos/
 espacios/
-equipo/
 node_modules/
 .DS_Store
 _to_delete/

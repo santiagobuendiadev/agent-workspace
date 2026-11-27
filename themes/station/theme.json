@@ -1,0 +1,87 @@
+{
+  "id": "station",
+  "name": "Estación orbital",
+  "description": "Una estación espacial blanca y luminosa: anillo central con un planeta en holograma, sala de briefing y núcleo de datos. Tu equipo es una tripulación.",
+  "version": "1.0.0",
+  "author": "Agent Workspace",
+  "license": "MIT",
+  "vocabulary": {
+    "office": "estación",
+    "the_office": "la estación",
+    "to_the_office": "a la estación",
+    "of_the_office": "de la estación",
+    "request": "solicitud",
+    "requests": "solicitudes",
+    "new_request": "Nueva solicitud",
+    "send": "Enviar solicitud",
+    "assignment": "tarea",
+    "assignments": "tareas",
+    "delivery": "transmisión",
+    "agent": "tripulante",
+    "agents": "tripulantes",
+    "director": "comandante",
+    "team": "tripulación"
+  },
+  "texts": {
+    "reception": "Esclusa de acceso",
+    "plaza": "Anillo central",
+    "meetings": "Sala de briefing",
+    "servers": "Núcleo de datos",
+    "office": "Puente",
+    "office_of": "Puente de {name}"
+  },
+  "palette": {
+    "sideBase": "#4B5566",
+    "hallway": "#DDE3EA",
+    "wall": "#F3F6F9",
+    "glass": "#9FE3F5",
+    "frame": "#7C8A9C",
+    "wood": "#C9D2DC",
+    "darkWood": "#5C6A7C",
+    "woodFloor": "#CBD3DC",
+    "deck": "#B4BFCC",
+    "frontDesk": "#EEF2F6",
+    "metal": "#8D99A8",
+    "chair": "#33404F",
+    "offScreen": "#0E1A26",
+    "plant": "#3FA796",
+    "clearPlant": "#5CC6AE",
+    "pot": "#AEB8C4",
+    "concrete": "#C4CCD6",
+    "shelf": "#B7C1CC",
+    "sofa": "#405A78",
+    "warmSofa": "#E07A3F",
+    "white": "#FAFCFE",
+    "rack": "#26303D",
+    "technicalFloor": "#A9B4C1",
+    "stoneFloor": "#D5DCE4",
+    "grayRug": "#9AA8B8",
+    "warmLight": "#FFD08A",
+    "coldLight": "#62E3FF",
+    "meetingChair": "#E07A3F"
+  },
+  "characters": {
+    "hairstyles": [
+      "short",
+      "bun",
+      "ponytail",
+      "bangs",
+      "quiff"
+    ],
+    "accessories": [
+      "headphones",
+      "badge",
+      "none",
+      "headphones"
+    ],
+    "outfits": [
+      "shirt",
+      "sweater"
+    ],
+    "blazer": "#2B3A4E"
+  },
+  "scene": {
+    "center": "hologram",
+    "style": "station"
+  }
+}

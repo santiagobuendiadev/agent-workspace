@@ -1,0 +1,94 @@
+{
+  "id": "academy",
+  "name": "Academia arcana",
+  "description": "Una academia de magia de piedra y madera: claustro con un cristal flotante, sala del consejo y archivo arcano. Tu equipo es una cofradía.",
+  "version": "1.0.0",
+  "author": "Agent Workspace",
+  "license": "MIT",
+  "vocabulary": {
+    "office": "academia",
+    "the_office": "la academia",
+    "to_the_office": "a la academia",
+    "of_the_office": "de la academia",
+    "request": "encargo",
+    "requests": "encargos",
+    "new_request": "Nuevo encargo",
+    "send": "Enviar encargo",
+    "assignment": "tarea",
+    "assignments": "tareas",
+    "delivery": "pergamino",
+    "agent": "mago",
+    "agents": "magos",
+    "director": "maestro",
+    "team": "cofradía"
+  },
+  "texts": {
+    "reception": "Vestíbulo",
+    "plaza": "Claustro",
+    "meetings": "Sala del consejo",
+    "servers": "Archivo arcano",
+    "office": "Torre",
+    "office_of": "Torre de {name}"
+  },
+  "palette": {
+    "sideBase": "#5B5048",
+    "hallway": "#CFC3B0",
+    "wall": "#E6DCCB",
+    "glass": "#B9A9D9",
+    "frame": "#5A3E2B",
+    "wood": "#8B5E3C",
+    "darkWood": "#5A3A26",
+    "woodFloor": "#A77B55",
+    "deck": "#B8AA92",
+    "frontDesk": "#D9CBB2",
+    "metal": "#8A7A5C",
+    "chair": "#4A2E3F",
+    "offScreen": "#2A2238",
+    "plant": "#4E7A4A",
+    "clearPlant": "#6F9A5E",
+    "pot": "#8C6B4F",
+    "concrete": "#9C9283",
+    "shelf": "#6B4630",
+    "sofa": "#5B3A6E",
+    "warmSofa": "#7A2E3B",
+    "white": "#F2EADB",
+    "rack": "#4A3222",
+    "technicalFloor": "#7D6A55",
+    "stoneFloor": "#BDB2A0",
+    "grayRug": "#6E4E7E",
+    "warmLight": "#FFC46B",
+    "coldLight": "#B39DFF",
+    "meetingChair": "#7A2E3B"
+  },
+  "characters": {
+    "hairs": [
+      "#2B2420",
+      "#5A3A28",
+      "#BDB7AE",
+      "#8A847C",
+      "#7A5537",
+      "#1E1B1A"
+    ],
+    "hairstyles": [
+      "long",
+      "curly",
+      "ponytail",
+      "bun",
+      "bangs"
+    ],
+    "accessories": [
+      "glasses",
+      "beard",
+      "none",
+      "glasses"
+    ],
+    "outfits": [
+      "sweater"
+    ],
+    "blazer": "#3A2340"
+  },
+  "scene": {
+    "center": "crystal",
+    "style": "academy"
+  }
+}

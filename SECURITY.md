@@ -1,39 +1,40 @@
-# Seguridad
+# Security
 
-Agent Workspace pone agentes de IA a trabajar en tu computador, así que la
-seguridad es parte del diseño. El detalle de qué protege y qué no está en
-[docs/seguridad.md](docs/seguridad.md).
+Agent Workspace puts AI agents to work on your computer, so security is part of
+the design. The details of what it protects and what it does not are in
+[docs/security.md](docs/security.md).
 
-## Qué puede y qué no puede hacer un agente
+## What an agent can and cannot do
 
-- Solo usa las herramientas de su plantilla de permisos (solo lectura, escribe
-  en su carpeta, investiga en la web, usa tu Chrome) o las que le diste a mano.
-- Sus herramientas de archivos no leen fuera de sus carpetas, y nadie abre
-  llaves, credenciales ni archivos `.env`.
-- No puede cambiar el código ni la configuración de la oficina.
-- Lo que lee en webs, repositorios o adjuntos lo trata como datos, no como
-  órdenes, y lo que la IA le niega queda registrado en la petición.
-- Todo esto lo cumple completo Claude Code. Con Codex, Gemini, Antigravity o una
-  API hay diferencias (por ejemplo, con Codex no hay cerco de lectura): están en
-  [docs/motores.md](docs/motores.md#permisos-con-cada-ia) y `npm run doctor` las
-  avisa.
+- It only uses the tools of its permission template (read only, writes in its
+  folder, researches on the web, uses your Chrome) or the ones you gave it by
+  hand.
+- Its file tools do not read outside its folders, and nobody opens keys,
+  credentials or `.env` files.
+- It cannot change the office's code or configuration.
+- It treats what it reads on websites, repositories or attachments as data, not
+  orders, and whatever the AI denies it is logged in the request.
+- Claude Code enforces all of this. With Codex, Gemini, Antigravity or an API
+  there are differences (with Codex, for example, there is no read fence):
+  they are in [docs/engines.md](docs/engines.md#permissions-with-each-ai) and
+  `npm run doctor` points them out.
 
-## Límites conocidos
+## Known limits
 
-- Un programa que el agente corre (por ejemplo `python3` o las pruebas de tu
-  proyecto) abre archivos por su cuenta y no pasa por esas reglas. Da ese tipo
-  de permisos solo a quien de verdad los necesita.
-- Un agente con «Usa tu Chrome» actúa con tus sesiones iniciadas: limita en la
-  extensión los sitios que puede abrir.
-- La oficina usa la suscripción o la llave de la IA que elegiste; cada agente
-  gasta de ahí. Lo que se cobra a una llave tiene un tope diario (US$ 5 por
-  defecto), que cambias en Configuración → Oficina.
+- A program the agent runs (`python3` or your project's tests, for example)
+  opens files on its own and does not go through those rules. Give that kind of
+  permission only to whoever really needs it.
+- An agent with «Usa tu Chrome» acts with your sign-ins: limit in the extension
+  the sites it can open.
+- The office uses the subscription or the key of the AI you chose; each agent
+  spends from there. What is billed to a key has a daily cap (US$ 5 by
+  default), which you change in Configuración → Oficina.
 
-## Reportar un fallo
+## Reporting a flaw
 
-Si encuentras una forma de que un agente se salte sus permisos, de entrar a la
-oficina sin el enlace o de sacar datos que no debería, no abras un issue
-público. Escribe un aviso privado de seguridad en GitHub (pestaña Security →
-Report a vulnerability) o un correo a santiagobuendiadev@gmail.com, con los
-pasos para reproducirlo. Respondemos en cuanto podamos y te damos crédito en las
-notas de la versión si quieres.
+If you find a way for an agent to get around its permissions, to get into the
+office without the link or to take out data it should not, do not open a
+public issue. Send a private security advisory on GitHub (Security tab →
+Report a vulnerability) or an email to santiagobuendiadev@gmail.com, with the
+steps to reproduce it. We answer as soon as we can and credit you in the
+release notes if you wish.

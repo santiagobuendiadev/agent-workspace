@@ -1,2023 +1,2023 @@
-// Interfaz: conexión en vivo con el servidor, panel (tablero, agenda,
-// agente, actividad), caja de peticiones (petición o cadena) y modo texto.
-// Todo el contenido que viene de los agentes se pone con textContent: nunca
-// se interpreta como HTML.
-import { Oficina, textoDetalle, ESTADOS as ESTADOS_OFICINA } from './oficina/oficina.mjs';
-import { dibujarMiniatura } from './oficina/miniatura.mjs';
+// Interface: live connection with the server, panel (board, scheduler,
+// agent, activity), request box (request or chain) and text mode.
+// All content that comes from the agents is set with textContent: it is never
+// interpreted as HTML.
+import { Office, detailText, STATES as OFFICE_STATES } from './office/office.mjs';
+import { drawThumbnail } from './office/thumbnail.mjs';
 
 const $ = (sel) => document.querySelector(sel);
 
-function el(etiqueta, atributos = {}, ...hijos) {
-  const nodo = document.createElement(etiqueta);
-  for (const [k, v] of Object.entries(atributos ?? {})) {
+function el(label, attributes = {}, ...children) {
+  const node = document.createElement(label);
+  for (const [k, v] of Object.entries(attributes ?? {})) {
     if (v === null || v === undefined || v === false) continue;
-    if (k === 'class') nodo.className = v;
-    else if (k === 'style') for (const [p, val] of Object.entries(v)) nodo.style.setProperty(p, val);
-    else if (k.startsWith('on')) nodo.addEventListener(k.slice(2), v);
-    else if (k === 'dataset') Object.assign(nodo.dataset, v);
-    else if (k === 'value') nodo.value = v;
-    else if (k === 'checked') nodo.checked = Boolean(v);
-    else nodo.setAttribute(k, v === true ? '' : v);
+    if (k === 'class') node.className = v;
+    else if (k === 'style') for (const [p, val] of Object.entries(v)) node.style.setProperty(p, val);
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (k === 'dataset') Object.assign(node.dataset, v);
+    else if (k === 'value') node.value = v;
+    else if (k === 'checked') node.checked = Boolean(v);
+    else node.setAttribute(k, v === true ? '' : v);
   }
-  for (const h of hijos.flat(Infinity)) {
+  for (const h of children.flat(Infinity)) {
     if (h === null || h === undefined || h === false) continue;
-    nodo.append(h instanceof Node ? h : document.createTextNode(String(h)));
+    node.append(h instanceof Node ? h : document.createTextNode(String(h)));
   }
-  return nodo;
+  return node;
 }
 
-// ------------------------------------------------------------------ estado
+// ------------------------------------------------------------------ state
 
-const estado = {
-  listo: false,
-  adjuntos: new Map(), // clave (pedido, r:<id>, c:<id>) → [{ id, tipo, nombre, ruta?, vista?, subiendo? }]
-  mediciones: new Map(),
-  oficina: null,
-  motor: null,
-  coordinador: null,
+const status = {
+  ready: false,
+  attachments: new Map(), // key (request, r:<id>, c:<id>) → [{ id, type, name, path?, view?, uploading? }]
+  metrics: new Map(),
+  office: null,
+  engine: null,
+  coordinator: null,
   areas: new Map(),
-  agentes: new Map(),
-  tareas: new Map(),
-  programaciones: new Map(),
-  avisos: new Map(),
-  comandos: [],
-  actividad: [],
-  pestana: 'tablero',
-  tareaAbierta: null,
-  detalleCompleto: null,
-  agenteSeleccionado: null,
-  vista: 'oficina',
-  modo: 'peticion',
-  participantes: [],
-  formulario: null, // borrador de tarea programada en edición
-  progAbierta: null,
-  confirmarBorrado: null,
-  borradores: {},
-  subvista: 'respuesta',
-  pausas: { oficina: false, areas: [], agentes: [] },
-  edicion: null,
-  vistaActividad: 'vivo',
-  filtroActividad: { area: '', hitos: false, agrupar: 'peticion' },
-  seccionesAbiertas: new Set(),
-  gruposAbiertos: new Set(), // lo que desplegaste (detalles, pasos, respuestas anteriores): sigue abierto al redibujar
-  historial: { q: '', items: [], total: 0, pagina: 0, cargado: false, cargando: false },
-  confirmarEliminar: null,
-  config: null, // la configuración abierta: { seccion, vista, probando, … }
-  tema: null,
+  agents: new Map(),
+  tasks: new Map(),
+  jobs: new Map(),
+  notices: new Map(),
+  commands: [],
+  activity: [],
+  tab: 'board',
+  openTask: null,
+  fullDetail: null,
+  selectedAgent: null,
+  view: 'office',
+  mode: 'request',
+  participants: [],
+  form: null, // draft of a scheduled task being edited
+  openJob: null,
+  confirmDeleted: null,
+  drafts: {},
+  subview: 'answer',
+  pauses: { office: false, areas: [], agents: [] },
+  editing: null,
+  activityView: 'live',
+  activityFilter: { area: '', milestones: false, group: 'request' },
+  openSections: new Set(),
+  openGroups: new Set(), // what you expanded (details, steps, earlier answers): stays open when redrawing
+  history: { q: '', items: [], total: 0, page: 0, loaded: false, loading: false },
+  confirmDelete: null,
+  config: null, // the open settings: { section, view, previewing, … }
+  theme: null,
 };
 
-const PESTANAS = ['tablero', 'agenda', 'agente', 'actividad'];
-const TERMINALES = new Set(['hecha', 'fallida', 'cancelada']);
+const TABS = ['board', 'scheduler', 'agent', 'activity'];
+const TERMINAL = new Set(['done', 'failed', 'cancelled']);
 
-// ------------------------------------------------------------------ textos y tiempo
+// ------------------------------------------------------------------ texts and time
 
-const formatoHora = new Intl.DateTimeFormat('es-CO', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const formatoDia = new Intl.DateTimeFormat('es-CO', { weekday: 'short' });
-const formatoFecha = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short' });
+const hourFormat = new Intl.DateTimeFormat('es-CO', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const dayFormat = new Intl.DateTimeFormat('es-CO', { weekday: 'short' });
+const dateFormat = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short' });
 
-function hace(ms) {
+function ago(ms) {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
   if (s < 45) return 'hace un momento';
   const m = Math.round(s / 60);
   if (m < 60) return `hace ${m} min`;
   const h = Math.round(m / 60);
   if (h < 24) return `hace ${h} h`;
-  return formatoFecha.format(ms);
+  return dateFormat.format(ms);
 }
-function duracion(ms) {
+function duration(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s} s`;
   const m = Math.floor(s / 60);
   if (m < 60) return `${m} min ${s % 60 ? `${s % 60} s` : ''}`.trim();
   return `${Math.floor(m / 60)} h ${m % 60} min`;
 }
-function cuando(ms) {
+function when(ms) {
   if (!ms) return '—';
   const f = new Date(ms);
-  const hoy = new Date();
-  const manana = new Date();
-  manana.setDate(hoy.getDate() + 1);
-  const hora = formatoHora.format(f);
-  if (f.toDateString() === hoy.toDateString()) return `hoy ${hora}`;
-  if (f.toDateString() === manana.toDateString()) return `mañana ${hora}`;
-  if (ms - Date.now() < 6 * 86400_000) return `${formatoDia.format(f).replace('.', '')} ${hora}`;
-  return `${formatoFecha.format(f)} ${hora}`;
+  const today = new Date();
+  const tomorrow = new Date();
+  tomorrow.setDate(today.getDate() + 1);
+  const hour = hourFormat.format(f);
+  if (f.toDateString() === today.toDateString()) return `hoy ${hour}`;
+  if (f.toDateString() === tomorrow.toDateString()) return `mañana ${hour}`;
+  if (ms - Date.now() < 6 * 86400_000) return `${dayFormat.format(f).replace('.', '')} ${hour}`;
+  return `${dateFormat.format(f)} ${hour}`;
 }
 
-const NOMBRE_ESTADO = { pregunta: 'Espera tu respuesta', pendiente: 'En la fila', en_curso: 'Trabajando', esperando: 'Esperando a su equipo', hecha: 'Terminada', fallida: 'Falló', cancelada: 'Cancelada' };
-const NOMBRE_TIPO = { peticion: 'Petición', subtarea: 'Encargo', consolidacion: 'Respuesta final', cadena: 'Tarea en cadena', paso: 'Paso de una cadena' };
-const NOMBRE_PRIORIDAD = { urgente: 'Urgente', normal: 'Normal', baja: 'Baja' };
-const TIPOS_PROG = {
-  peticion: { nombre: 'Petición a un agente', nota: 'usa IA' },
-  recordatorio: { nombre: 'Recordatorio', nota: 'sin IA' },
-  verificar: { nombre: 'Revisar web o servicio', nota: 'sin IA' },
-  comando: { nombre: 'Comando del catálogo', nota: 'sin IA' },
+const STATUS_NAME = { question: 'Espera tu respuesta', pending: 'En la fila', in_progress: 'Trabajando', waiting: 'Esperando a su equipo', done: 'Terminada', failed: 'Falló', cancelled: 'Cancelada' };
+const TYPE_NAME = { request: 'Petición', subtask: 'Encargo', consolidation: 'Respuesta final', chain: 'Tarea en cadena', step: 'Paso de una cadena' };
+const PRIORITY_NAME = { urgent: 'Urgente', normal: 'Normal', low: 'Baja' };
+const JOB_TYPES = {
+  request: { name: 'Petición a un agente', note: 'usa IA' },
+  reminder: { name: 'Recordatorio', note: 'sin IA' },
+  verify: { name: 'Revisar web o servicio', note: 'sin IA' },
+  command: { name: 'Comando del catálogo', note: 'sin IA' },
 };
 
-const nombreAgente = (id) => estado.agentes.get(id)?.nombre ?? id;
-const colorDe = (agenteId) => estado.areas.get(estado.agentes.get(agenteId)?.area)?.color ?? '#B8C4D1';
-const agentesIa = () => [...estado.agentes.values()].filter((a) => a.tipo !== 'automata');
-const rolCorto = (a) => `${a.rol.charAt(0).toLowerCase()}${a.rol.slice(1)}`;
+const agentName = (id) => status.agents.get(id)?.name ?? id;
+const colorOf = (agentId) => status.areas.get(status.agents.get(agentId)?.area)?.color ?? '#B8C4D1';
+const aiAgents = () => [...status.agents.values()].filter((a) => a.type !== 'automaton');
+const shortRole = (a) => `${a.role.charAt(0).toLowerCase()}${a.role.slice(1)}`;
 
-// ------------------------------------------------------------------ avisos en pantalla
+// ------------------------------------------------------------------ on-screen notices
 
-let temporizadorAviso = null;
-function avisar(texto, tipo = 'info') {
-  const a = $('#aviso');
-  a.textContent = texto;
-  a.dataset.tipo = tipo;
+let noticeTimer = null;
+function notify(text, type = 'info') {
+  const a = $('#notice');
+  a.textContent = text;
+  a.dataset.type = type;
   a.dataset.visible = 'true';
-  clearTimeout(temporizadorAviso);
-  temporizadorAviso = setTimeout(() => (a.dataset.visible = 'false'), tipo === 'error' ? 6500 : 3200);
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => (a.dataset.visible = 'false'), type === 'error' ? 6500 : 3200);
 }
-function anunciar(texto) {
-  $('#anuncios').textContent = texto;
+function announce(text) {
+  $('#announcements').textContent = text;
 }
 
-// ------------------------------------------------------------------ vocabulario del tema
-// Cómo llama el tema a las cosas («misión» en vez de «petición», «cuartel» en vez de «oficina»).
-const VOCABULARIO_BASE = { oficina: 'oficina', la_oficina: 'la oficina', a_la_oficina: 'a la oficina', de_la_oficina: 'de la oficina', peticion: 'petición', peticiones: 'peticiones', nueva_peticion: 'Nueva petición', enviar: 'Enviar petición', encargo: 'encargo', encargos: 'encargos', entrega: 'entrega', agente: 'agente', agentes: 'agentes', director: 'director', equipo: 'equipo' };
-let vocabulario = VOCABULARIO_BASE;
-function v(clave) {
-  return vocabulario[clave] ?? VOCABULARIO_BASE[clave] ?? clave;
+// ------------------------------------------------------------------ theme vocabulary
+// What the theme calls things («misión» instead of «petición», «cuartel» instead of «oficina»).
+const VOCABULARY_BASE = { office: 'office', the_office: 'la oficina', to_the_office: 'a la oficina', of_the_office: 'de la oficina', request: 'petición', requests: 'requests', new_request: 'Nueva petición', send: 'Enviar petición', assignment: 'assignment', assignments: 'assignments', delivery: 'delivery', agent: 'agent', agents: 'agents', director: 'director', team: 'team' };
+let vocabulary = VOCABULARY_BASE;
+function v(key) {
+  return vocabulary[key] ?? VOCABULARY_BASE[key] ?? key;
 }
-function aplicarVocabulario(tema) {
-  vocabulario = { ...VOCABULARIO_BASE, ...(tema?.vocabulario ?? {}) };
-  const titulo = $('.peticion-cabeza h2');
-  if (titulo) titulo.textContent = v('nueva_peticion');
-  $('#peticion')?.setAttribute('aria-label', v('nueva_peticion'));
-  const modo = document.querySelector('.modo[data-modo="peticion"]');
-  if (modo) modo.textContent = v('peticion').charAt(0).toUpperCase() + v('peticion').slice(1);
-  document.documentElement.dataset.tema = tema?.id ?? 'oficina';
+function applyVocabulary(theme) {
+  vocabulary = { ...VOCABULARY_BASE, ...(theme?.vocabulary ?? {}) };
+  const title = $('.request-head h2');
+  if (title) title.textContent = v('new_request');
+  $('#request')?.setAttribute('aria-label', v('new_request'));
+  const mode = document.querySelector('.mode[data-mode="request"]');
+  if (mode) mode.textContent = v('request').charAt(0).toUpperCase() + v('request').slice(1);
+  document.documentElement.dataset.theme = theme?.id ?? 'office';
 }
 
 // ------------------------------------------------------------------ API
 
-async function enviar(ruta, cuerpo = {}) {
-  const r = await fetch(ruta, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo), credentials: 'same-origin' });
-  const datos = await r.json().catch(() => ({}));
-  if (r.status === 404 && datos.error === 'No existe.') {
-    pedirReinicio('El servidor que está corriendo es anterior a esta pantalla y no conoce esa acción.');
+async function send(filePath, body = {}) {
+  const r = await fetch(filePath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 404 && data.error === 'No existe.') {
+    askRestart('El servidor que está corriendo es anterior a esta pantalla y no conoce esa acción.');
     throw new Error('El servidor necesita reiniciarse para hacer eso.');
   }
-  if (!r.ok) throw new Error(datos.error ?? `Error ${r.status}`);
-  return datos;
+  if (!r.ok) throw new Error(data.error ?? `Error ${r.status}`);
+  return data;
 }
-function pedirReinicio(motivo = 'El programa o la configuración cambiaron desde que arrancó el servidor.') {
-  $('#banda-reinicio-texto').textContent = `${motivo} Para usar la versión nueva, corre «oficina reiniciar» en una terminal (espera a que terminen los que trabajan) y recarga esta página.`;
-  $('#banda-reinicio').hidden = false;
+function askRestart(reason = 'El programa o la configuración cambiaron desde que arrancó el servidor.') {
+  $('#restart-banner-text').textContent = `${reason} Para usar la versión nueva, corre «oficina reiniciar» en una terminal (espera a que terminen los que trabajan) y recarga esta página.`;
+  $('#restart-banner').hidden = false;
 }
-async function intentar(promesa, exito) {
+async function attempt(promise, success) {
   try {
-    const r = await promesa;
-    if (exito) avisar(exito);
+    const r = await promise;
+    if (success) notify(success);
     return r;
   } catch (e) {
-    avisar(e.message, 'error');
+    notify(e.message, 'error');
     return null;
   }
 }
 
 // ------------------------------------------------------------------ render
 
-let renderPendiente = false;
-let renderAplazado = false;
-let renderForzado = false;
-function pedirRender(forzar = false) {
-  // forzar: redibujar aunque tengas el cursor en un campo (por ejemplo, al guardar un formulario).
-  if (forzar) renderForzado = true;
-  if (renderPendiente) return;
-  renderPendiente = true;
+let pendingRender = false;
+let deferredRender = false;
+let forcedRender = false;
+function askRender(force = false) {
+  // force: redraw even with the cursor in a field (when saving a form, for example).
+  if (force) forcedRender = true;
+  if (pendingRender) return;
+  pendingRender = true;
   requestAnimationFrame(() => {
-    renderPendiente = false;
-    const f = renderForzado;
-    renderForzado = false;
+    pendingRender = false;
+    const f = forcedRender;
+    forcedRender = false;
     render(f);
   });
 }
 
-// Leyenda sobre la oficina: cuántos agentes hay en cada estado. Elegir uno
-// resalta a esos agentes y atenúa al resto; elegirlo otra vez lo quita.
-function actualizarLeyenda() {
-  const caja = $('#leyenda-estados');
-  if (!caja) return;
-  caja.hidden = estado.vista === 'texto';
-  const cuentas = {};
-  for (const a of estado.agentes.values()) cuentas[a.estado] = (cuentas[a.estado] ?? 0) + 1;
-  const visibles = Object.entries(ESTADOS_OFICINA).filter(([k]) => cuentas[k] || ['trabajando', 'esperando', 'libre'].includes(k));
-  const resaltado = estado.resaltado ?? null;
-  if (resaltado && !cuentas[resaltado]) {
-    estado.resaltado = null;
-    estado.oficina.resaltar(null);
+// Legend over the office: how many agents are in each state. Choosing one
+// highlights those agents and dims the rest; choosing it again removes it.
+function updateLegend() {
+  const box = $('#states-legend');
+  if (!box) return;
+  box.hidden = status.view === 'text';
+  const accounts = {};
+  for (const a of status.agents.values()) accounts[a.status] = (accounts[a.status] ?? 0) + 1;
+  const visible = Object.entries(OFFICE_STATES).filter(([k]) => accounts[k] || ['working', 'waiting', 'free'].includes(k));
+  const highlighted = status.highlighted ?? null;
+  if (highlighted && !accounts[highlighted]) {
+    status.highlighted = null;
+    status.office.highlight(null);
   }
-  caja.replaceChildren(
-    ...visibles.map(([clave, e]) =>
+  box.replaceChildren(
+    ...visible.map(([key, e]) =>
       el(
         'button',
         {
           type: 'button',
-          class: 'leyenda-estado',
-          dataset: { estado: clave },
+          class: 'status-legend',
+          dataset: { status: key },
           style: { '--color-estado': e.color },
-          'aria-pressed': String(estado.resaltado === clave),
-          disabled: !cuentas[clave],
-          title: cuentas[clave] ? `Resaltar en la oficina a quienes están: ${e.nombre.toLowerCase()}` : `Nadie está: ${e.nombre.toLowerCase()}`,
+          'aria-pressed': String(status.highlighted === key),
+          disabled: !accounts[key],
+          title: accounts[key] ? `Resaltar en la oficina a quienes están: ${e.name.toLowerCase()}` : `Nadie está: ${e.name.toLowerCase()}`,
           onclick: () => {
-            estado.resaltado = estado.resaltado === clave ? null : clave;
-            estado.oficina.resaltar(estado.resaltado);
-            actualizarLeyenda();
+            status.highlighted = status.highlighted === key ? null : key;
+            status.office.highlight(status.highlighted);
+            updateLegend();
           },
         },
         el('i', { 'aria-hidden': 'true' }),
-        el('b', {}, String(cuentas[clave] ?? 0)),
-        el('span', {}, e.nombre),
+        el('b', {}, String(accounts[key] ?? 0)),
+        el('span', {}, e.name),
       ),
     ),
   );
 }
 
-function render(forzar = false) {
-  if (!estado.listo) return;
-  actualizarLeyenda();
-  const enConfig = Boolean(estado.config);
-  $('.pestanas').hidden = enConfig;
-  $('#vista-config').hidden = !enConfig;
-  $('#configuracion').setAttribute('aria-pressed', String(enConfig));
-  for (const p of PESTANAS) {
-    $(`#pestana-${p}`).setAttribute('aria-selected', String(estado.pestana === p));
-    $(`#vista-${p}`).hidden = enConfig || estado.pestana !== p;
+function render(force = false) {
+  if (!status.ready) return;
+  updateLegend();
+  const inConfig = Boolean(status.config);
+  $('.tabs').hidden = inConfig;
+  $('#view-config').hidden = !inConfig;
+  $('#settings').setAttribute('aria-pressed', String(inConfig));
+  for (const p of TABS) {
+    $(`#tab-${p}`).setAttribute('aria-selected', String(status.tab === p));
+    $(`#view-${p}`).hidden = inConfig || status.tab !== p;
   }
-  const pendientesAvisos = [...estado.avisos.values()].filter((a) => !a.atendido).length;
-  const insignia = $('#insignia-tablero');
-  insignia.hidden = !pendientesAvisos;
-  insignia.textContent = String(pendientesAvisos);
+  const noticesPending = [...status.notices.values()].filter((a) => !a.handled).length;
+  const badge = $('#board-badge');
+  badge.hidden = !noticesPending;
+  badge.textContent = String(noticesPending);
 
-  const cuerpo = $('.panel-cuerpo');
-  const scroll = cuerpo.scrollTop;
-  const activo = document.activeElement;
-  // Mientras escribes en el panel no se redibuja, para no borrar lo que llevas.
-  if (!forzar && activo && cuerpo.contains(activo) && activo.matches('textarea, input:not([type="checkbox"])')) {
-    renderAplazado = true;
+  const body = $('.panel-body');
+  const scroll = body.scrollTop;
+  const active = document.activeElement;
+  // While you type in the panel it is not redrawn, so what you have written is not lost.
+  if (!force && active && body.contains(active) && active.matches('textarea, input:not([type="checkbox"])')) {
+    deferredRender = true;
     return;
   }
-  const enFormulario = false;
-  if (enConfig) {
-    $('#vista-config').replaceChildren(vistaConfiguracion());
-    cuerpo.scrollTop = scroll;
-    if (estado.vista === 'texto') $('#modo-texto').replaceChildren(...vistaTexto());
+  const inForm = false;
+  if (inConfig) {
+    $('#view-config').replaceChildren(settingsView());
+    body.scrollTop = scroll;
+    if (status.view === 'text') $('#mode-text').replaceChildren(...textView());
     return;
   }
-  if (estado.pestana === 'tablero') $('#vista-tablero').replaceChildren(estado.tareaAbierta ? vistaTarea() : vistaTablero());
-  if (estado.pestana === 'agenda' && !enFormulario) $('#vista-agenda').replaceChildren(vistaAgenda());
-  if (estado.pestana === 'agente') $('#vista-agente').replaceChildren(vistaAgente());
-  if (estado.pestana === 'actividad') $('#vista-actividad').replaceChildren(vistaActividad());
-  cuerpo.scrollTop = scroll;
-  if (estado.vista === 'texto') $('#modo-texto').replaceChildren(...vistaTexto());
+  if (status.tab === 'board') $('#view-board').replaceChildren(status.openTask ? taskView() : boardView());
+  if (status.tab === 'scheduler' && !inForm) $('#view-scheduler').replaceChildren(schedulerView());
+  if (status.tab === 'agent') $('#view-agent').replaceChildren(agentView());
+  if (status.tab === 'activity') $('#view-activity').replaceChildren(activityView());
+  body.scrollTop = scroll;
+  if (status.view === 'text') $('#mode-text').replaceChildren(...textView());
 }
 
-// ------------------------------------------------------------------ proceso de una petición
+// ------------------------------------------------------------------ the process of a request
 
-const ETAPAS = ['Recibida', 'Análisis', 'Ejecución', 'Consolidación', 'Entrega', 'Aprobada'];
+const STAGES = ['Recibida', 'Análisis', 'Ejecución', 'Consolidación', 'Entrega', 'Aprobada'];
 
-function arbol(t) {
-  const salida = [];
-  const bajar = (x) => {
-    for (const id of x.hijas ?? []) {
-      const h = estado.tareas.get(id);
+function tree(t) {
+  const output = [];
+  const lower = (x) => {
+    for (const id of x.children ?? []) {
+      const h = status.tasks.get(id);
       if (h) {
-        salida.push(h);
-        bajar(h);
+        output.push(h);
+        lower(h);
       }
     }
   };
-  bajar(t);
-  return salida;
+  lower(t);
+  return output;
 }
-const raizDe = (t) => estado.tareas.get(t.raiz) ?? t;
-const esRaiz = (t) => !t.padre;
-const deEstaRonda = (raiz, lista) => lista.filter((h) => (h.ronda ?? 1) === (raiz.ronda ?? 1));
+const rootOf = (t) => status.tasks.get(t.root) ?? t;
+const isRoot = (t) => !t.parent;
+const thisRound = (root, list) => list.filter((h) => (h.round ?? 1) === (root.round ?? 1));
 
-/** En qué va una petición: etapa del proceso, texto corto y si necesita algo de ti. */
-function fase(t) {
-  const hijos = deEstaRonda(t, arbol(t));
-  const coordina = hijos.length > 0 || (estado.agentes.get(t.agente)?.coordinador && t.tipo === 'peticion');
-  const etapas = t.tipo === 'cadena' || !coordina ? ['Recibida', 'Ejecución', 'Entrega', 'Aprobada'] : ETAPAS;
-  let etapa;
-  let nombre;
-  let clave;
-  if (t.estado === 'cancelada') [etapa, nombre, clave] = [null, 'Cancelada', 'cancelada'];
-  else if (t.estado === 'fallida') [etapa, nombre, clave] = [null, 'Falló', 'fallida'];
-  else if (t.estado === 'hecha' && t.revision === 'ensayo') [etapa, nombre, clave] = ['Entrega', 'Ensayo terminado', 'aprobada'];
-  else if (t.estado === 'hecha') [etapa, nombre, clave] = t.revision === 'aprobada' ? ['Aprobada', 'Aprobada', 'aprobada'] : ['Entrega', 'Entregada, por revisar', 'entrega'];
-  else if (t.estado === 'pendiente') [etapa, nombre, clave] = ['Recibida', (t.ronda ?? 1) > 1 ? 'Cambios en la fila' : 'En la fila', 'fila'];
-  else if (t.estado === 'en_curso' || t.estado === 'pregunta') [etapa, nombre, clave] = coordina && etapas.includes('Análisis') ? ['Análisis', 'En análisis', 'analisis'] : ['Ejecución', 'En ejecución', 'ejecucion'];
-  else if (hijos.some((h) => h.tipo === 'consolidacion' && h.padre === t.id && !TERMINALES.has(h.estado))) [etapa, nombre, clave] = ['Consolidación', 'Consolidando', 'consolidacion'];
-  else [etapa, nombre, clave] = ['Ejecución', 'En ejecución', 'ejecucion'];
-  const dudas = [t, ...hijos].filter((h) => h.estado === 'pregunta');
-  if (dudas.length && !TERMINALES.has(t.estado)) [nombre, clave] = ['Necesita tu respuesta', 'pregunta'];
-  const vivos = [t, ...hijos];
-  if (!TERMINALES.has(t.estado) && !dudas.length && !vivos.some((h) => h.estado === 'en_curso') && vivos.some((h) => h.estado === 'pendiente' && enPausa(h.agente))) [nombre, clave] = ['En pausa por orden tuya', 'pausa'];
-  const hojas = hijos.filter((h) => h.tipo !== 'consolidacion' && !deEstaRonda(t, (h.hijas ?? []).map((id) => estado.tareas.get(id)).filter(Boolean)).length);
+/** Where a request stands: process stage, short text and whether it needs something from you. */
+function phase(t) {
+  const children = thisRound(t, tree(t));
+  const leads = children.length > 0 || (status.agents.get(t.agent)?.coordinator && t.type === 'request');
+  const stages = t.type === 'chain' || !leads ? ['Recibida', 'Ejecución', 'Entrega', 'Aprobada'] : STAGES;
+  let stage;
+  let name;
+  let key;
+  if (t.status === 'cancelled') [stage, name, key] = [null, 'Cancelada', 'cancelled'];
+  else if (t.status === 'failed') [stage, name, key] = [null, 'Falló', 'failed'];
+  else if (t.status === 'done' && t.review === 'rehearsal') [stage, name, key] = ['Entrega', 'Ensayo terminado', 'approved'];
+  else if (t.status === 'done') [stage, name, key] = t.review === 'approved' ? ['Aprobada', 'Aprobada', 'approved'] : ['Entrega', 'Entregada, por revisar', 'delivery'];
+  else if (t.status === 'pending') [stage, name, key] = ['Recibida', (t.round ?? 1) > 1 ? 'Cambios en la fila' : 'En la fila', 'row'];
+  else if (t.status === 'in_progress' || t.status === 'question') [stage, name, key] = leads && stages.includes('Análisis') ? ['Análisis', 'En análisis', 'analysis'] : ['Ejecución', 'En ejecución', 'run'];
+  else if (children.some((h) => h.type === 'consolidation' && h.parent === t.id && !TERMINAL.has(h.status))) [stage, name, key] = ['Consolidación', 'Consolidando', 'consolidation'];
+  else [stage, name, key] = ['Ejecución', 'En ejecución', 'run'];
+  const questions = [t, ...children].filter((h) => h.status === 'question');
+  if (questions.length && !TERMINAL.has(t.status)) [name, key] = ['Necesita tu respuesta', 'question'];
+  const alive = [t, ...children];
+  if (!TERMINAL.has(t.status) && !questions.length && !alive.some((h) => h.status === 'in_progress') && alive.some((h) => h.status === 'pending' && isOnBreak(h.agent))) [name, key] = ['En pausa por orden tuya', 'pause'];
+  const leaves = children.filter((h) => h.type !== 'consolidation' && !thisRound(t, (h.children ?? []).map((id) => status.tasks.get(id)).filter(Boolean)).length);
   return {
-    etapas,
-    etapa,
-    nombre,
-    clave,
-    dudas,
-    hojas,
-    hechas: hojas.filter((h) => h.estado === 'hecha').length,
-    fallidas: hojas.filter((h) => h.estado === 'fallida' || h.estado === 'cancelada').length,
-    activos: [t, ...hijos].filter((h) => h.estado === 'en_curso'),
+    stages,
+    stage,
+    name,
+    key,
+    questions,
+    leaves,
+    done: leaves.filter((h) => h.status === 'done').length,
+    failed: leaves.filter((h) => h.status === 'failed' || h.status === 'cancelled').length,
+    active: [t, ...children].filter((h) => h.status === 'in_progress'),
   };
 }
 
-function tiempos(t) {
-  const ahora = Date.now();
-  const fin = t.terminada ?? ahora;
+function times(t) {
+  const now = Date.now();
+  const end = t.finished ?? now;
   return {
-    fila: (t.primera_iniciada ?? (TERMINALES.has(t.estado) ? fin : ahora)) - t.creada,
-    trabajo: (t.trabajo_ms ?? 0) + (t.estado === 'en_curso' && t.iniciada ? ahora - t.iniciada : 0),
-    total: fin - t.creada,
+    row: (t.first_started ?? (TERMINAL.has(t.status) ? end : now)) - t.created,
+    work: (t.work_ms ?? 0) + (t.status === 'in_progress' && t.started ? now - t.started : 0),
+    total: end - t.created,
   };
 }
 
-/** Texto que cuenta el tiempo en vivo desde `desde` (ms). */
-function reloj(desde, prefijo = '') {
-  return el('span', { class: 'reloj', dataset: { reloj: String(desde), prefijo } }, `${prefijo}${duracion(Date.now() - desde)}`);
+/** Text that counts the time live since `since` (ms). */
+function clock(since, prefix = '') {
+  return el('span', { class: 'clock', dataset: { clock: String(since), prefix } }, `${prefix}${duration(Date.now() - since)}`);
 }
 
-// ------------------------------------------------------------------ markdown seguro (solo crea nodos de texto)
+// ------------------------------------------------------------------ safe markdown (creates only text nodes)
 
-function enLinea(texto) {
-  const partes = [];
-  const patron = /(\*\*[^*]+\*\*|`[^`]+`)/g;
-  let ultimo = 0;
-  for (const m of texto.matchAll(patron)) {
-    if (m.index > ultimo) partes.push(texto.slice(ultimo, m.index));
-    partes.push(m[0].startsWith('**') ? el('strong', {}, m[0].slice(2, -2)) : el('code', {}, m[0].slice(1, -1)));
-    ultimo = m.index + m[0].length;
+function inline(text) {
+  const parts = [];
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let last = 0;
+  for (const m of text.matchAll(pattern)) {
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    parts.push(m[0].startsWith('**') ? el('strong', {}, m[0].slice(2, -2)) : el('code', {}, m[0].slice(1, -1)));
+    last = m.index + m[0].length;
   }
-  if (ultimo < texto.length) partes.push(texto.slice(ultimo));
-  return partes;
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
 }
 
-function md(texto) {
-  const raiz = el('div', { class: 'md' });
-  const lineas = String(texto ?? '').split('\n');
-  let lista = null;
-  let parrafo = [];
-  const cerrarParrafo = () => {
-    if (parrafo.length) raiz.append(el('p', {}, enLinea(parrafo.join(' '))));
-    parrafo = [];
+function md(text) {
+  const root = el('div', { class: 'md' });
+  const lines = String(text ?? '').split('\n');
+  let list = null;
+  let paragraph = [];
+  const closeParagraph = () => {
+    if (paragraph.length) root.append(el('p', {}, inline(paragraph.join(' '))));
+    paragraph = [];
   };
-  for (let i = 0; i < lineas.length; i++) {
-    const l = lineas[i];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
     if (l.startsWith('```')) {
-      cerrarParrafo();
-      lista = null;
-      const codigo = [];
-      for (i++; i < lineas.length && !lineas[i].startsWith('```'); i++) codigo.push(lineas[i]);
-      raiz.append(el('pre', { class: 'salida' }, codigo.join('\n')));
+      closeParagraph();
+      list = null;
+      const code = [];
+      for (i++; i < lines.length && !lines[i].startsWith('```'); i++) code.push(lines[i]);
+      root.append(el('pre', { class: 'output' }, code.join('\n')));
       continue;
     }
-    // tabla: filas que empiezan con «|»; si la segunda es «|---|», la primera es la cabecera
+    // table: rows starting with «|»; if the second one is «|---|», the first one is the header
     if (/^\s*\|.*\|\s*$/.test(l)) {
-      cerrarParrafo();
-      lista = null;
-      const filas = [];
-      for (; i < lineas.length && /^\s*\|.*\|\s*$/.test(lineas[i]); i++) filas.push(lineas[i]);
+      closeParagraph();
+      list = null;
+      const rows = [];
+      for (; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]); i++) rows.push(lines[i]);
       i--;
-      const celdas = (f) => f.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
-      const separador = (f) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(f);
-      const conCabecera = filas.length > 1 && separador(filas[1]);
-      const cuerpo = filas.filter((f, k) => !(conCabecera && k <= 1)).map(celdas);
-      raiz.append(
+      const cells = (f) => f.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      const separator = (f) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(f);
+      const withHeader = rows.length > 1 && separator(rows[1]);
+      const body = rows.filter((f, k) => !(withHeader && k <= 1)).map(cells);
+      root.append(
         el(
           'table',
           {},
-          conCabecera ? el('thead', {}, el('tr', {}, celdas(filas[0]).map((c) => el('th', {}, enLinea(c))))) : null,
-          el('tbody', {}, cuerpo.map((fila) => el('tr', {}, fila.map((c) => el('td', {}, enLinea(c)))))),
+          withHeader ? el('thead', {}, el('tr', {}, cells(rows[0]).map((c) => el('th', {}, inline(c))))) : null,
+          el('tbody', {}, body.map((row) => el('tr', {}, row.map((c) => el('td', {}, inline(c)))))),
         ),
       );
       continue;
     }
-    const titulo = l.match(/^(#{1,4})\s+(.*)$/);
+    const title = l.match(/^(#{1,4})\s+(.*)$/);
     const item = l.match(/^\s*(?:[-*]|\d+[.)])\s+(.*)$/);
-    if (titulo) {
-      cerrarParrafo();
-      lista = null;
-      raiz.append(el(titulo[1].length <= 2 ? 'h4' : 'h5', {}, enLinea(titulo[2])));
+    if (title) {
+      closeParagraph();
+      list = null;
+      root.append(el(title[1].length <= 2 ? 'h4' : 'h5', {}, inline(title[2])));
     } else if (item) {
-      cerrarParrafo();
-      if (!lista) {
-        lista = el(/^\s*\d/.test(l) ? 'ol' : 'ul');
-        raiz.append(lista);
+      closeParagraph();
+      if (!list) {
+        list = el(/^\s*\d/.test(l) ? 'ol' : 'ul');
+        root.append(list);
       }
-      lista.append(el('li', {}, enLinea(item[1])));
+      list.append(el('li', {}, inline(item[1])));
     } else if (!l.trim()) {
-      cerrarParrafo();
-      lista = null;
+      closeParagraph();
+      list = null;
     } else if (l.startsWith('>')) {
-      cerrarParrafo();
-      lista = null;
-      raiz.append(el('blockquote', {}, enLinea(l.replace(/^>\s?/, ''))));
+      closeParagraph();
+      list = null;
+      root.append(el('blockquote', {}, inline(l.replace(/^>\s?/, ''))));
     } else {
-      lista = null;
-      parrafo.push(l.trim());
+      list = null;
+      paragraph.push(l.trim());
     }
   }
-  cerrarParrafo();
-  return raiz;
+  closeParagraph();
+  return root;
 }
 
-// ------------------------------------------------------------------ tablero
+// ------------------------------------------------------------------ board
 
-const enPausa = (agenteId) => {
-  const a = estado.agentes.get(agenteId);
-  return Boolean(a) && (estado.pausas.oficina || estado.pausas.areas.includes(a.area) || estado.pausas.agentes.includes(agenteId));
+const isOnBreak = (agentId) => {
+  const a = status.agents.get(agentId);
+  return Boolean(a) && (status.pauses.office || status.pauses.areas.includes(a.area) || status.pauses.agents.includes(agentId));
 };
 
-async function ordenar(orden, alcance = 'oficina', id = null) {
-  const r = await intentar(enviar('/api/ordenes', { orden, alcance, id }));
+async function sendOrder(order, scope = 'office', id = null) {
+  const r = await attempt(send('/api/orders', { order, scope, id }));
   if (!r) return;
-  const quien = alcance === 'oficina' ? 'Toda la oficina' : alcance === 'area' ? estado.areas.get(id)?.nombre : nombreAgente(id);
-  if (orden === 'reanudar') avisar(`${quien}: de vuelta al trabajo.`);
-  else if (orden === 'detener') avisar(`${quien}: en descanso. ${r.detenidas ? `${r.detenidas} ${r.detenidas === 1 ? 'tarea volvió' : 'tareas volvieron'} a la fila.` : 'No había nada en curso.'}`);
-  else avisar(`${quien}: a descansar cuando termine lo que tiene en curso.`);
+  const who = scope === 'office' ? 'Toda la oficina' : scope === 'area' ? status.areas.get(id)?.name : agentName(id);
+  if (order === 'resume') notify(`${who}: de vuelta al trabajo.`);
+  else if (order === 'stop') notify(`${who}: en descanso. ${r.stopped ? `${r.stopped} ${r.stopped === 1 ? 'tarea volvió' : 'tareas volvieron'} a la fila.` : 'No había nada en curso.'}`);
+  else notify(`${who}: a descansar cuando termine lo que tiene en curso.`);
 }
 
-function actualizarBanda() {
-  const p = estado.pausas;
-  const partes = [...p.areas.map((id) => estado.areas.get(id)?.nombre ?? id), ...p.agentes.map(nombreAgente)];
-  const activa = p.oficina || partes.length > 0;
-  $('#banda').hidden = !activa;
-  document.body.dataset.pausa = String(activa);
-  const corriendo = [...estado.agentes.values()].filter((a) => a.estado === 'trabajando' && enPausa(a.id)).length;
-  $('#banda-texto').textContent = `${p.oficina ? 'Toda la oficina está en descanso' : `En descanso: ${partes.join(', ')}`}. ${corriendo ? `${corriendo} ${corriendo === 1 ? 'agente termina' : 'agentes terminan'} lo que tenía en curso.` : 'Nada nuevo empieza hasta reanudar.'}`;
+function updateBanner() {
+  const p = status.pauses;
+  const parts = [...p.areas.map((id) => status.areas.get(id)?.name ?? id), ...p.agents.map(agentName)];
+  const active = p.office || parts.length > 0;
+  $('#banner').hidden = !active;
+  document.body.dataset.pause = String(active);
+  const running = [...status.agents.values()].filter((a) => a.status === 'working' && isOnBreak(a.id)).length;
+  $('#banner-text').textContent = `${p.office ? 'Toda la oficina está en descanso' : `En descanso: ${parts.join(', ')}`}. ${running ? `${running} ${running === 1 ? 'agente termina' : 'agentes terminan'} lo que tenía en curso.` : 'Nada nuevo empieza hasta reanudar.'}`;
 }
 
-// Tope de gasto con llave de API: aviso desde el 80 % y freno al 100 %.
-function textoGasto(g) {
-  const usd = g.limite.usd ? g.usd / g.limite.usd : 0;
-  const tok = g.limite.tokens ? g.tokens / g.limite.tokens : 0;
-  return usd >= tok ? `US$ ${g.usd.toFixed(2)} de US$ ${g.limite.usd}` : `${g.tokens.toLocaleString('es')} de ${g.limite.tokens.toLocaleString('es')} tokens`;
+// Spending cap with an API key: notice from 80 % and brake at 100 %.
+function spendText(g) {
+  const usd = g.limit.usd ? g.usd / g.limit.usd : 0;
+  const tok = g.limit.tokens ? g.tokens / g.limit.tokens : 0;
+  return usd >= tok ? `US$ ${g.usd.toFixed(2)} de US$ ${g.limit.usd}` : `${g.tokens.toLocaleString('es')} de ${g.limit.tokens.toLocaleString('es')} tokens`;
 }
-function actualizarBandaGasto() {
-  const g = estado.gasto;
-  const ver = Boolean(g && g.fraccion >= 0.8);
-  $('#banda-gasto').hidden = !ver;
-  if (!ver) return;
-  $('#banda-gasto').dataset.alcanzado = String(g.alcanzado);
-  $('#banda-gasto-texto').textContent = g.alcanzado
-    ? `Se llegó al tope de gasto de hoy con tu llave de API (${textoGasto(g)}). Lo que está trabajando termina; lo nuevo espera hasta mañana.`
-    : `Hoy van ${textoGasto(g)} del tope de gasto con tu llave de API.`;
+function updateSpendBanner() {
+  const g = status.spend;
+  const view = Boolean(g && g.fraction >= 0.8);
+  $('#spend-banner').hidden = !view;
+  if (!view) return;
+  $('#spend-banner').dataset.reached = String(g.reached);
+  $('#spend-banner-text').textContent = g.reached
+    ? `Se llegó al tope de gasto de hoy con tu llave de API (${spendText(g)}). Lo que está trabajando termina; lo nuevo espera hasta mañana.`
+    : `Hoy van ${spendText(g)} del tope de gasto con tu llave de API.`;
 }
 
-const minuscula = (x) => `${x.charAt(0).toLowerCase()}${x.slice(1)}`;
+const lowercase = (x) => `${x.charAt(0).toLowerCase()}${x.slice(1)}`;
 
-function estadoCorto(t) {
-  if (t.estado === 'en_curso') {
-    const a = estado.agentes.get(t.agente);
-    return a?.tarea === t.id ? textoDetalle(a) ?? 'Trabajando' : 'Trabajando';
+function shortStatus(t) {
+  if (t.status === 'in_progress') {
+    const a = status.agents.get(t.agent);
+    return a?.task === t.id ? detailText(a) ?? 'Trabajando' : 'Trabajando';
   }
-  if (t.estado === 'pendiente') {
-    if (enPausa(t.agente)) return "Descansa por orden tuya";
-    if (estado.gasto?.alcanzado && estado.agentes.get(t.agente)?.tipo !== 'automata') return 'Espera: se llegó al tope de gasto de hoy';
-    const espera = (t.depende_de ?? []).map((id) => estado.tareas.get(id)).filter((d) => d && d.estado !== 'hecha');
-    if (espera.length) return `Espera a ${espera.map((d) => nombreAgente(d.agente)).join(' y ')}`;
-    const fila = colaDe(t.agente);
-    const ocupado = estado.agentes.get(t.agente)?.estado === 'trabajando';
-    const puesto = fila.findIndex((x) => x.id === t.id) + 1;
-    return ocupado || puesto > 1 ? `En la fila, puesto ${puesto}` : 'Por empezar';
+  if (t.status === 'pending') {
+    if (isOnBreak(t.agent)) return "Descansa por orden tuya";
+    if (status.spend?.reached && status.agents.get(t.agent)?.type !== 'automaton') return 'Espera: se llegó al tope de gasto de hoy';
+    const waiting = (t.depends_on ?? []).map((id) => status.tasks.get(id)).filter((d) => d && d.status !== 'done');
+    if (waiting.length) return `Espera a ${waiting.map((d) => agentName(d.agent)).join(' y ')}`;
+    const row = queueOf(t.agent);
+    const busy = status.agents.get(t.agent)?.status === 'working';
+    const workstation = row.findIndex((x) => x.id === t.id) + 1;
+    return busy || workstation > 1 ? `En la fila, puesto ${workstation}` : 'Por empezar';
   }
-  return { esperando: 'Esperando a su equipo', pregunta: 'Espera tu respuesta', hecha: 'Terminada', fallida: 'Falló', cancelada: 'Cancelada' }[t.estado] ?? t.estado;
+  return { waiting: 'Esperando a su equipo', question: 'Espera tu respuesta', done: 'Terminada', failed: 'Falló', cancelled: 'Cancelada' }[t.status] ?? t.status;
 }
 
-function filaTarea(t, { acciones = null, conFolio = true } = {}) {
-  const titulo = t.tipo === 'consolidacion' ? `Respuesta final de ${nombreAgente(t.agente)}` : t.titulo;
-  const tm = tiempos(t);
-  const meta = el('span', { class: 'fila-meta' }, t.tipo === 'cadena' ? (t.participantes ?? []).map(nombreAgente).join(' → ') : nombreAgente(t.agente), ', ', minuscula(estadoCorto(t)));
-  if (t.estado === 'en_curso') meta.append(', ', reloj(Date.now() - tm.trabajo));
-  else if (t.estado === 'hecha' && tm.trabajo) meta.append(`, ${duracion(tm.trabajo)}`);
+function taskRow(t, { actions = null, withFolio = true } = {}) {
+  const title = t.type === 'consolidation' ? `Respuesta final de ${agentName(t.agent)}` : t.title;
+  const tm = times(t);
+  const meta = el('span', { class: 'row-meta' }, t.type === 'chain' ? (t.participants ?? []).map(agentName).join(' → ') : agentName(t.agent), ', ', lowercase(shortStatus(t)));
+  if (t.status === 'in_progress') meta.append(', ', clock(Date.now() - tm.work));
+  else if (t.status === 'done' && tm.work) meta.append(`, ${duration(tm.work)}`);
   return el(
     'li',
-    { class: acciones ? 'fila-con-acciones' : null },
+    { class: actions ? 'row-with-actions' : null },
     el(
       'button',
-      { type: 'button', class: 'fila', dataset: { estado: t.estado, prioridad: t.prioridad ?? 'normal' }, style: { '--color-area': colorDe(t.agente) }, onclick: () => abrirTarea(t.id) },
-      el('span', { class: 'fila-titulo' }, t.prioridad === 'urgente' && !TERMINALES.has(t.estado) ? el('span', { class: 'marca-urgente' }, 'Urgente') : null, conFolio && t.tipo !== 'consolidacion' ? el('span', { class: 'folio' }, t.folio) : null, titulo),
+      { type: 'button', class: 'row', dataset: { status: t.status, priority: t.priority ?? 'normal' }, style: { '--color-area': colorOf(t.agent) }, onclick: () => openTask(t.id) },
+      el('span', { class: 'row-title' }, t.priority === 'urgent' && !TERMINAL.has(t.status) ? el('span', { class: 'urgent-mark' }, 'Urgente') : null, withFolio && t.type !== 'consolidation' ? el('span', { class: 'folio' }, t.folio) : null, title),
       meta,
     ),
-    acciones,
+    actions,
   );
 }
 
-function cajaTexto(clave, placeholder, etiqueta) {
+function textBox(key, placeholder, label) {
   return el('textarea', {
-    class: 'respuesta',
+    class: 'answer',
     rows: '2',
     maxlength: '5000',
     placeholder,
-    'aria-label': etiqueta,
-    oninput: (e) => (estado.borradores[clave] = e.target.value),
-  }, estado.borradores[clave] ?? '');
+    'aria-label': label,
+    oninput: (e) => (status.drafts[key] = e.target.value),
+  }, status.drafts[key] ?? '');
 }
 
-async function responderPregunta(t, elegida = null) {
-  const clave = `r:${t.id}`;
-  const texto = (elegida ?? estado.borradores[clave] ?? '').trim();
-  if (subiendo(clave)) return avisar('Espera a que terminen de subir los adjuntos.', 'error');
-  const adjuntos = listos(clave);
-  if (!texto && !adjuntos.length) return avisar('Escribe la respuesta.', 'error');
-  if (await intentar(enviar(`/api/tareas/${t.id}/responder`, { texto, adjuntos }), `${nombreAgente(t.agente)} ya tiene tu respuesta`)) {
-    delete estado.borradores[clave];
-    limpiarAdjuntos(clave);
+async function replyQuestion(t, chosen = null) {
+  const key = `r:${t.id}`;
+  const text = (chosen ?? status.drafts[key] ?? '').trim();
+  if (uploading(key)) return notify('Espera a que terminen de subir los adjuntos.', 'error');
+  const attachments = ready(key);
+  if (!text && !attachments.length) return notify('Escribe la respuesta.', 'error');
+  if (await attempt(send(`/api/tasks/${t.id}/reply`, { text, attachments }), `${agentName(t.agent)} ya tiene tu respuesta`)) {
+    delete status.drafts[key];
+    cleanAttachments(key);
   }
 }
 
-async function pedirCambios(t) {
-  const clave = `c:${t.id}`;
-  const texto = (estado.borradores[clave] ?? '').trim();
-  if (subiendo(clave)) return avisar('Espera a que terminen de subir los adjuntos.', 'error');
-  const adjuntos = listos(clave);
-  if (!texto && !adjuntos.length) return avisar('Escribe qué hay que cambiar.', 'error');
-  if (await intentar(enviar(`/api/tareas/${t.id}/cambios`, { texto, adjuntos }), `${nombreAgente(t.agente)} ya tiene tu mensaje`)) {
-    delete estado.borradores[clave];
-    limpiarAdjuntos(clave);
+async function askChanges(t) {
+  const key = `c:${t.id}`;
+  const text = (status.drafts[key] ?? '').trim();
+  if (uploading(key)) return notify('Espera a que terminen de subir los adjuntos.', 'error');
+  const attachments = ready(key);
+  if (!text && !attachments.length) return notify('Escribe qué hay que cambiar.', 'error');
+  if (await attempt(send(`/api/tasks/${t.id}/changes`, { text, attachments }), `${agentName(t.agent)} ya tiene tu mensaje`)) {
+    delete status.drafts[key];
+    cleanAttachments(key);
   }
 }
 
-function opcionesPregunta(t) {
-  const opciones = t.pregunta?.opciones ?? [];
-  if (!opciones.length) return null;
-  return el('div', { class: 'opciones', role: 'group', 'aria-label': 'Respuestas posibles' }, opciones.map((o) => el('button', { type: 'button', class: 'opcion', onclick: () => responderPregunta(t, o) }, o)));
+function questionOptions(t) {
+  const options = t.question?.options ?? [];
+  if (!options.length) return null;
+  return el('div', { class: 'options', role: 'group', 'aria-label': 'Respuestas posibles' }, options.map((o) => el('button', { type: 'button', class: 'option', onclick: () => replyQuestion(t, o) }, o)));
 }
 
-function tarjetaPregunta(t) {
-  const raiz = raizDe(t);
+function questionCard(t) {
+  const root = rootOf(t);
   return el(
     'li',
-    { class: 'atencion', dataset: { tipo: 'pregunta' } },
-    el('p', { class: 'atencion-cabeza' }, el('strong', {}, `${nombreAgente(t.agente)} te pregunta`), ' ', el('button', { type: 'button', class: 'enlace', onclick: () => abrirTarea(raiz.id) }, raiz.titulo)),
-    el('div', { class: 'pregunta-texto' }, md(textoLimpio(t.pregunta?.texto ?? ''))),
-    opcionesPregunta(t),
-    cajaEnvio(`r:${t.id}`, t.pregunta?.opciones?.length ? 'U otra respuesta…' : 'Tu respuesta…', `Respuesta para ${nombreAgente(t.agente)}`, () => responderPregunta(t)),
+    { class: 'attention', dataset: { type: 'question' } },
+    el('p', { class: 'attention-head' }, el('strong', {}, `${agentName(t.agent)} te pregunta`), ' ', el('button', { type: 'button', class: 'link', onclick: () => openTask(root.id) }, root.title)),
+    el('div', { class: 'question-text' }, md(cleanText(t.question?.text ?? ''))),
+    questionOptions(t),
+    sendingBox(`r:${t.id}`, t.question?.options?.length ? 'U otra respuesta…' : 'Tu respuesta…', `Respuesta para ${agentName(t.agent)}`, () => replyQuestion(t)),
   );
 }
 
-// ------------------------------------------------------------ adjuntos
-// Imágenes y archivos se suben a la oficina; las carpetas se eligen de tu Mac.
+// ------------------------------------------------------------ attachments
+// Images and files are uploaded to the office; folders are chosen from your Mac.
 
-const ACEPTA = 'image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,text/markdown,text/csv,application/json,.md,.csv,.json,.txt';
+const ACCEPTS = 'image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,text/markdown,text/csv,application/json,.md,.csv,.json,.txt';
 
-function adjuntosDe(clave) {
-  if (!estado.adjuntos.has(clave)) estado.adjuntos.set(clave, []);
-  return estado.adjuntos.get(clave);
+function attachmentsOf(key) {
+  if (!status.attachments.has(key)) status.attachments.set(key, []);
+  return status.attachments.get(key);
 }
-function listos(clave) {
-  return (estado.adjuntos.get(clave) ?? []).filter((a) => !a.subiendo && a.ruta).map(({ tipo, ruta, nombre }) => ({ tipo, ruta, nombre }));
+function ready(key) {
+  return (status.attachments.get(key) ?? []).filter((a) => !a.uploading && a.path).map(({ type, path: filePath, name }) => ({ type, path: filePath, name }));
 }
-function subiendo(clave) {
-  return (estado.adjuntos.get(clave) ?? []).some((a) => a.subiendo);
+function uploading(key) {
+  return (status.attachments.get(key) ?? []).some((a) => a.uploading);
 }
-function limpiarAdjuntos(clave) {
-  for (const a of estado.adjuntos.get(clave) ?? []) if (a.vista?.startsWith('blob:')) URL.revokeObjectURL(a.vista);
-  estado.adjuntos.delete(clave);
-  avisarCambioAdjuntos(clave);
+function cleanAttachments(key) {
+  for (const a of status.attachments.get(key) ?? []) if (a.view?.startsWith('blob:')) URL.revokeObjectURL(a.view);
+  status.attachments.delete(key);
+  notifyAttachmentsChange(key);
 }
-function avisarCambioAdjuntos(clave) {
-  if (clave === 'pedido') return dibujarAdjuntosPedido();
-  // Redibuja aunque estés escribiendo, y te devuelve el cursor donde estaba.
-  const activo = document.activeElement;
-  const enCaja = activo?.dataset?.clave;
-  const [ini, fin] = enCaja ? [activo.selectionStart, activo.selectionEnd] : [0, 0];
+function notifyAttachmentsChange(key) {
+  if (key === 'requested') return drawRequestedAttachments();
+  // Redraws even while you type, and puts the cursor back where it was.
+  const active = document.activeElement;
+  const inBox = active?.dataset?.key;
+  const [ini, end] = inBox ? [active.selectionStart, active.selectionEnd] : [0, 0];
   render(true);
-  if (enCaja) {
-    const nueva = document.querySelector(`textarea[data-clave="${CSS.escape(enCaja)}"]`);
-    nueva?.focus();
-    nueva?.setSelectionRange(ini, fin);
+  if (inBox) {
+    const updated = document.querySelector(`textarea[data-key="${CSS.escape(inBox)}"]`);
+    updated?.focus();
+    updated?.setSelectionRange(ini, end);
   }
 }
 
-async function subirArchivos(clave, archivos) {
-  const lista = adjuntosDe(clave);
-  for (const archivo of [...archivos]) {
-    if (lista.length >= 10) {
-      avisar('Máximo 10 adjuntos por mensaje.', 'error');
+async function uploadFiles(key, files) {
+  const list = attachmentsOf(key);
+  for (const file of [...files]) {
+    if (list.length >= 10) {
+      notify('Máximo 10 adjuntos por mensaje.', 'error');
       break;
     }
-    const tipo = archivo.type || ({ md: 'text/markdown', csv: 'text/csv', json: 'application/json', txt: 'text/plain' }[archivo.name.split('.').pop()?.toLowerCase()] ?? '');
-    const a = { id: Math.random().toString(36).slice(2), tipo: tipo.startsWith('image/') ? 'imagen' : 'archivo', nombre: archivo.name || 'imagen pegada.png', subiendo: true, vista: tipo.startsWith('image/') ? URL.createObjectURL(archivo) : null };
-    lista.push(a);
-    avisarCambioAdjuntos(clave);
+    const type = file.type || ({ md: 'text/markdown', csv: 'text/csv', json: 'application/json', txt: 'text/plain' }[file.name.split('.').pop()?.toLowerCase()] ?? '');
+    const a = { id: Math.random().toString(36).slice(2), type: type.startsWith('image/') ? 'image' : 'file', name: file.name || 'imagen pegada.png', uploading: true, view: type.startsWith('image/') ? URL.createObjectURL(file) : null };
+    list.push(a);
+    notifyAttachmentsChange(key);
     try {
-      const r = await fetch('/api/adjuntos', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': tipo || 'application/octet-stream', 'X-Nombre': encodeURIComponent(a.nombre) }, body: archivo });
-      const datos = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(datos.error ?? 'No se pudo subir.');
-      Object.assign(a, { ruta: datos.ruta, nombre: datos.nombre, tipo: datos.tipo, subiendo: false });
+      const r = await fetch('/api/attachments', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': type || 'application/octet-stream', 'X-Nombre': encodeURIComponent(a.name) }, body: file });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error ?? 'No se pudo subir.');
+      Object.assign(a, { path: data.path, name: data.name, type: data.type, uploading: false });
     } catch (e) {
-      lista.splice(lista.indexOf(a), 1);
-      avisar(`${a.nombre}: ${e.message}`, 'error');
+      list.splice(list.indexOf(a), 1);
+      notify(`${a.name}: ${e.message}`, 'error');
     }
-    avisarCambioAdjuntos(clave);
+    notifyAttachmentsChange(key);
   }
 }
 
-function quitarAdjunto(clave, id) {
-  const lista = adjuntosDe(clave);
-  const i = lista.findIndex((a) => a.id === id);
+function removeAttachment(key, id) {
+  const list = attachmentsOf(key);
+  const i = list.findIndex((a) => a.id === id);
   if (i >= 0) {
-    if (lista[i].vista?.startsWith('blob:')) URL.revokeObjectURL(lista[i].vista);
-    lista.splice(i, 1);
+    if (list[i].view?.startsWith('blob:')) URL.revokeObjectURL(list[i].view);
+    list.splice(i, 1);
   }
-  avisarCambioAdjuntos(clave);
+  notifyAttachmentsChange(key);
 }
 
-/** Chips de lo adjuntado: miniatura si es imagen, ícono si es carpeta o archivo, y × para quitar. */
-function dibujarAdjuntosPedido() {
-  const fila = $('#adjuntos-pedido');
-  if (!fila) return;
-  fila.replaceChildren(botonAdjuntar('pedido'), chipsAdjuntos('pedido') ?? el('span', { class: 'fila-meta adjuntos-ayuda' }, 'Adjunta imágenes, archivos o carpetas. Enter envía; Mayúsculas+Enter, otra línea.'));
+/** Chips for what was attached: thumbnail for an image, icon for a folder or file, and × to remove. */
+function drawRequestedAttachments() {
+  const row = $('#request-attachments');
+  if (!row) return;
+  row.replaceChildren(attachButton('requested'), attachmentsChips('requested') ?? el('span', { class: 'row-meta attachments-help' }, 'Adjunta imágenes, archivos o carpetas. Enter envía; Mayúsculas+Enter, otra línea.'));
 }
 
-function chipsAdjuntos(clave) {
-  const lista = estado.adjuntos.get(clave) ?? [];
-  if (!lista.length) return null;
+function attachmentsChips(key) {
+  const list = status.attachments.get(key) ?? [];
+  if (!list.length) return null;
   return el(
     'ul',
-    { class: 'adjuntos', 'aria-label': 'Adjuntos' },
-    lista.map((a) =>
+    { class: 'attachments', 'aria-label': 'Adjuntos' },
+    list.map((a) =>
       el(
         'li',
-        { class: 'adjunto', dataset: { tipo: a.tipo, subiendo: a.subiendo ? 'si' : 'no' }, title: a.tipo === 'carpeta' ? textoLimpio(a.ruta) : a.nombre },
-        a.vista ? el('img', { src: a.vista, alt: '' }) : el('span', { class: 'adjunto-icono', 'aria-hidden': 'true' }, a.tipo === 'carpeta' ? '▤' : '▧'),
-        el('span', { class: 'adjunto-nombre' }, a.subiendo ? `Subiendo ${a.nombre}…` : a.nombre),
-        el('button', { type: 'button', class: 'adjunto-quitar', 'aria-label': `Quitar ${a.nombre}`, onclick: () => quitarAdjunto(clave, a.id) }, '×'),
+        { class: 'attachment', dataset: { type: a.type, uploading: a.uploading ? 'yes' : 'no' }, title: a.type === 'folder' ? cleanText(a.path) : a.name },
+        a.view ? el('img', { src: a.view, alt: '' }) : el('span', { class: 'attachment-icon', 'aria-hidden': 'true' }, a.type === 'folder' ? '▤' : '▧'),
+        el('span', { class: 'attachment-name' }, a.uploading ? `Subiendo ${a.name}…` : a.name),
+        el('button', { type: 'button', class: 'attachment-remove', 'aria-label': `Quitar ${a.name}`, onclick: () => removeAttachment(key, a.id) }, '×'),
       ),
     ),
   );
 }
 
-let menuAbierto = null;
-let anclaMenu = null;
-/** El clip: un menú con «Imagen o archivo» y «Carpeta de tu Mac». */
-function botonAdjuntar(clave) {
-  const entrada = el('input', { type: 'file', multiple: true, accept: ACEPTA, hidden: true, onchange: (e) => (subirArchivos(clave, e.target.files), (e.target.value = '')) });
-  const abierto = menuAbierto === clave;
+let openMenu = null;
+let anchorMenu = null;
+/** The paperclip: a menu with «Imagen o archivo» and «Carpeta de tu Mac». */
+function attachButton(key) {
+  const input = el('input', { type: 'file', multiple: true, accept: ACCEPTS, hidden: true, onchange: (e) => (uploadFiles(key, e.target.files), (e.target.value = '')) });
+  const open = openMenu === key;
   return el(
     'div',
-    { class: 'adjuntar' },
-    entrada,
-    el('button', { type: 'button', class: 'adjuntar-boton', 'aria-label': 'Adjuntar', title: 'Adjuntar una imagen, un archivo o una carpeta', 'aria-expanded': String(abierto), onclick: (e) => (e.stopPropagation(), (anclaMenu = e.currentTarget.getBoundingClientRect()), (menuAbierto = abierto ? null : clave), avisarCambioAdjuntos(clave)) }, iconoClip()),
-    abierto
+    { class: 'attach' },
+    input,
+    el('button', { type: 'button', class: 'attach-button', 'aria-label': 'Adjuntar', title: 'Adjuntar una imagen, un archivo o una carpeta', 'aria-expanded': String(open), onclick: (e) => (e.stopPropagation(), (anchorMenu = e.currentTarget.getBoundingClientRect()), (openMenu = open ? null : key), notifyAttachmentsChange(key)) }, clipIcon()),
+    open
       ? el(
           'div',
-          // Fijo en la pantalla, sobre el clip: así no lo recorta la caja donde está.
-          { class: 'adjuntar-menu', role: 'menu', style: anclaMenu ? { left: `${Math.round(anclaMenu.left)}px`, bottom: `${Math.round(window.innerHeight - anclaMenu.top + 6)}px` } : null },
-          el('button', { type: 'button', role: 'menuitem', onclick: () => ((menuAbierto = null), entrada.click(), avisarCambioAdjuntos(clave)) }, 'Imagen o archivo…'),
-          el('button', { type: 'button', role: 'menuitem', onclick: () => ((menuAbierto = null), avisarCambioAdjuntos(clave), abrirSelectorCarpetas(clave)) }, 'Carpeta de tu Mac…'),
-          el('p', { class: 'fila-meta' }, 'También puedes pegar o arrastrar imágenes.'),
+          // Fixed on the screen, over the paperclip: so the box it sits in does not clip it.
+          { class: 'attach-menu', role: 'menu', style: anchorMenu ? { left: `${Math.round(anchorMenu.left)}px`, bottom: `${Math.round(window.innerHeight - anchorMenu.top + 6)}px` } : null },
+          el('button', { type: 'button', role: 'menuitem', onclick: () => ((openMenu = null), input.click(), notifyAttachmentsChange(key)) }, 'Imagen o archivo…'),
+          el('button', { type: 'button', role: 'menuitem', onclick: () => ((openMenu = null), notifyAttachmentsChange(key), openSelectorFolders(key)) }, 'Carpeta de tu Mac…'),
+          el('p', { class: 'row-meta' }, 'También puedes pegar o arrastrar imágenes.'),
         )
       : null,
   );
 }
 document.addEventListener('click', (e) => {
-  if (menuAbierto && !e.target.closest?.('.adjuntar')) {
-    const c = menuAbierto;
-    menuAbierto = null;
-    avisarCambioAdjuntos(c);
+  if (openMenu && !e.target.closest?.('.attach')) {
+    const c = openMenu;
+    openMenu = null;
+    notifyAttachmentsChange(c);
   }
 });
 
-function iconoClip() {
+function clipIcon() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 20 20');
   svg.setAttribute('aria-hidden', 'true');
-  const ruta = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  ruta.setAttribute('d', 'M13.5 7.5l-5.6 5.6a1.6 1.6 0 0 1-2.3-2.3l6-6a2.8 2.8 0 0 1 4 4l-6.4 6.4a4 4 0 0 1-5.7-5.7l5.8-5.8');
-  svg.append(ruta);
+  const filePath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  filePath.setAttribute('d', 'M13.5 7.5l-5.6 5.6a1.6 1.6 0 0 1-2.3-2.3l6-6a2.8 2.8 0 0 1 4 4l-6.4 6.4a4 4 0 0 1-5.7-5.7l5.8-5.8');
+  svg.append(filePath);
   return svg;
 }
 
-/** Pegar o soltar imágenes en un campo de texto las adjunta. */
-function aceptarSoltar(nodo, clave) {
-  nodo.addEventListener('paste', (e) => {
-    const archivos = [...(e.clipboardData?.files ?? [])];
-    if (!archivos.length) return;
+/** Pasting or dropping images in a text field attaches them. */
+function acceptFlush(node, key) {
+  node.addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (!files.length) return;
     e.preventDefault();
-    subirArchivos(clave, archivos);
+    uploadFiles(key, files);
   });
-  nodo.addEventListener('dragover', (e) => {
+  node.addEventListener('dragover', (e) => {
     if ([...(e.dataTransfer?.types ?? [])].includes('Files')) {
       e.preventDefault();
-      nodo.closest('.caja-envio, .peticion')?.setAttribute('data-soltando', 'si');
+      node.closest('.send-box, .request')?.setAttribute('data-dropping', 'yes');
     }
   });
-  nodo.addEventListener('dragleave', () => nodo.closest('.caja-envio, .peticion')?.removeAttribute('data-soltando'));
-  nodo.addEventListener('drop', (e) => {
-    nodo.closest('.caja-envio, .peticion')?.removeAttribute('data-soltando');
+  node.addEventListener('dragleave', () => node.closest('.send-box, .request')?.removeAttribute('data-dropping'));
+  node.addEventListener('drop', (e) => {
+    node.closest('.send-box, .request')?.removeAttribute('data-dropping');
     if (!e.dataTransfer?.files?.length) return;
     e.preventDefault();
-    subirArchivos(clave, e.dataTransfer.files);
+    uploadFiles(key, e.dataTransfer.files);
   });
 }
 
-// Selector de carpetas: navega tu carpeta personal (sin carpetas ocultas ni del sistema).
-const selector = { clave: null, datos: null, cargando: false, ultima: '' };
-async function abrirSelectorCarpetas(clave, ruta = selector.ultima) {
-  selector.clave = clave;
-  selector.cargando = true;
-  dibujarSelector();
+// Folder picker: browses your home folder (without hidden or system folders).
+const selector = { key: null, data: null, loading: false, last: '' };
+async function openSelectorFolders(key, filePath = selector.last) {
+  selector.key = key;
+  selector.loading = true;
+  drawSelector();
   try {
-    const r = await fetch(`/api/carpetas?ruta=${encodeURIComponent(ruta ?? '')}`, { credentials: 'same-origin' });
-    const datos = await r.json();
-    if (!r.ok) throw new Error(datos.error);
-    selector.datos = datos;
-    selector.ultima = datos.ruta;
+    const r = await fetch(`/api/folders?path=${encodeURIComponent(filePath ?? '')}`, { credentials: 'same-origin' });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error);
+    selector.data = data;
+    selector.last = data.path;
   } catch (e) {
-    avisar(e.message || 'No se pudo abrir esa carpeta.', 'error');
-    if (!selector.datos) selector.clave = null;
+    notify(e.message || 'No se pudo abrir esa carpeta.', 'error');
+    if (!selector.data) selector.key = null;
   }
-  selector.cargando = false;
-  dibujarSelector();
+  selector.loading = false;
+  drawSelector();
 }
-function cerrarSelector() {
-  selector.clave = null;
-  selector.alElegir = null;
-  dibujarSelector();
+function closeSelector() {
+  selector.key = null;
+  selector.onChoose = null;
+  drawSelector();
 }
-function dibujarSelector() {
-  let capa = $('#selector-carpetas');
-  if (!selector.clave) {
-    capa?.remove();
+function drawSelector() {
+  let layer = $('#selector-folders');
+  if (!selector.key) {
+    layer?.remove();
     return;
   }
-  if (!capa) {
-    capa = el('div', { id: 'selector-carpetas', class: 'capa-dialogo', onclick: (e) => e.target === capa && cerrarSelector() });
-    document.body.append(capa);
-    capa.addEventListener('keydown', (e) => e.key === 'Escape' && cerrarSelector());
+  if (!layer) {
+    layer = el('div', { id: 'selector-folders', class: 'dialog-layer', onclick: (e) => e.target === layer && closeSelector() });
+    document.body.append(layer);
+    layer.addEventListener('keydown', (e) => e.key === 'Escape' && closeSelector());
   }
-  const d = selector.datos;
-  capa.replaceChildren(
+  const d = selector.data;
+  layer.replaceChildren(
     el(
       'div',
-      { class: 'dialogo selector', role: 'dialog', 'aria-modal': 'true', 'aria-label': selector.alElegir ? 'Elegir una carpeta' : 'Adjuntar una carpeta' },
-      el('h2', {}, selector.alElegir ? 'Elegir una carpeta' : 'Adjuntar una carpeta'),
-      el('p', { class: 'fila-meta' }, selector.alElegir ? 'El agente podrá leerla. Solo carpetas dentro de tu carpeta personal.' : 'Los agentes de la petición podrán leerla. Solo carpetas dentro de tu carpeta personal.'),
-      el('div', { class: 'selector-ruta' }, d?.padre ? el('button', { type: 'button', class: 'boton boton-chico', onclick: () => abrirSelectorCarpetas(selector.clave, d.padre) }, '← Subir') : null, el('strong', {}, d?.corta ?? '~')),
+      { class: 'dialog selector', role: 'dialog', 'aria-modal': 'true', 'aria-label': selector.onChoose ? 'Elegir una carpeta' : 'Adjuntar una carpeta' },
+      el('h2', {}, selector.onChoose ? 'Elegir una carpeta' : 'Adjuntar una carpeta'),
+      el('p', { class: 'row-meta' }, selector.onChoose ? 'El agente podrá leerla. Solo carpetas dentro de tu carpeta personal.' : 'Los agentes de la petición podrán leerla. Solo carpetas dentro de tu carpeta personal.'),
+      el('div', { class: 'selector-path' }, d?.parent ? el('button', { type: 'button', class: 'button small-button', onclick: () => openSelectorFolders(selector.key, d.parent) }, '← Subir') : null, el('strong', {}, d?.short ?? '~')),
       el(
         'ul',
-        { class: 'selector-lista', 'aria-busy': String(selector.cargando) },
-        d?.carpetas.length ? d.carpetas.map((c) => el('li', {}, el('button', { type: 'button', onclick: () => abrirSelectorCarpetas(selector.clave, c.ruta) }, el('span', { 'aria-hidden': 'true' }, '▸ '), c.nombre))) : el('li', { class: 'fila-meta' }, selector.cargando ? 'Abriendo…' : 'Sin subcarpetas.'),
+        { class: 'selector-list', 'aria-busy': String(selector.loading) },
+        d?.folders.length ? d.folders.map((c) => el('li', {}, el('button', { type: 'button', onclick: () => openSelectorFolders(selector.key, c.path) }, el('span', { 'aria-hidden': 'true' }, '▸ '), c.name))) : el('li', { class: 'row-meta' }, selector.loading ? 'Abriendo…' : 'Sin subcarpetas.'),
       ),
       el(
         'div',
-        { class: 'acciones' },
-        el('button', { type: 'button', class: 'boton', onclick: cerrarSelector }, 'Cancelar'),
+        { class: 'actions' },
+        el('button', { type: 'button', class: 'button', onclick: closeSelector }, 'Cancelar'),
         el(
           'button',
           {
             type: 'button',
-            class: 'boton-principal',
-            disabled: !d?.padre,
-            title: d?.padre ? '' : 'Elige una carpeta dentro de tu carpeta personal',
+            class: 'primary-button',
+            disabled: !d?.parent,
+            title: d?.parent ? '' : 'Elige una carpeta dentro de tu carpeta personal',
             onclick: () => {
-              if (selector.alElegir) {
-                const alElegir = selector.alElegir;
-                selector.alElegir = null;
-                cerrarSelector();
-                alElegir(d.ruta);
+              if (selector.onChoose) {
+                const onChoose = selector.onChoose;
+                selector.onChoose = null;
+                closeSelector();
+                onChoose(d.path);
                 return;
               }
-              const lista = adjuntosDe(selector.clave);
-              if (!lista.some((a) => a.ruta === d.ruta)) lista.push({ id: Math.random().toString(36).slice(2), tipo: 'carpeta', ruta: d.ruta, nombre: d.ruta.split('/').pop() });
-              const c = selector.clave;
-              cerrarSelector();
-              avisarCambioAdjuntos(c);
+              const list = attachmentsOf(selector.key);
+              if (!list.some((a) => a.path === d.path)) list.push({ id: Math.random().toString(36).slice(2), type: 'folder', path: d.path, name: d.path.split('/').pop() });
+              const c = selector.key;
+              closeSelector();
+              notifyAttachmentsChange(c);
             },
           },
-          `${selector.alElegir ? 'Elegir' : 'Adjuntar'} ${d?.corta ?? ''}`,
+          `${selector.onChoose ? 'Elegir' : 'Adjuntar'} ${d?.short ?? ''}`,
         ),
       ),
     ),
   );
-  capa.querySelector('.selector-lista button, .acciones .boton')?.focus();
+  layer.querySelector('.selector-list button, .actions .button')?.focus();
 }
 
-function iconoEnviar() {
+function sendIcon() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 20 20');
   svg.setAttribute('aria-hidden', 'true');
-  const ruta = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  ruta.setAttribute('d', 'M10 16V4M4.5 9.5 10 4l5.5 5.5');
-  svg.append(ruta);
+  const filePath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  filePath.setAttribute('d', 'M10 16V4M4.5 9.5 10 4l5.5 5.5');
+  svg.append(filePath);
   return svg;
 }
 
-/** Caja de una línea que crece: Enter envía, Mayúsculas+Enter hace un salto de línea. */
-function cajaEnvio(clave, placeholder, etiqueta, alEnviar, extra = null) {
+/** One-line box that grows: Enter sends, Shift+Enter adds a line break. */
+function sendingBox(key, placeholder, label, onSend, extra = null) {
   const area = el('textarea', {
-      class: 'caja-envio-texto',
-      dataset: { clave },
+      class: 'send-box-text',
+      dataset: { key },
       rows: '1',
       maxlength: '5000',
       placeholder,
-      'aria-label': etiqueta,
+      'aria-label': label,
       oninput: (e) => {
-        estado.borradores[clave] = e.target.value;
+        status.drafts[key] = e.target.value;
         e.target.style.height = 'auto';
         e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
       },
       onkeydown: (e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
           e.preventDefault();
-          alEnviar();
+          onSend();
         }
       },
-    }, estado.borradores[clave] ?? '');
-  aceptarSoltar(area, clave);
+    }, status.drafts[key] ?? '');
+  acceptFlush(area, key);
   return el(
     'div',
-    { class: 'caja-envio-marco' },
-    chipsAdjuntos(clave),
-    el('div', { class: 'caja-envio' }, botonAdjuntar(clave), area, el('button', { type: 'button', class: 'caja-envio-boton', 'aria-label': 'Enviar', title: 'Enviar (Enter). Mayúsculas+Enter: otra línea', onclick: alEnviar }, iconoEnviar())),
+    { class: 'send-box-frame' },
+    attachmentsChips(key),
+    el('div', { class: 'send-box' }, attachButton(key), area, el('button', { type: 'button', class: 'send-box-button', 'aria-label': 'Enviar', title: 'Enviar (Enter). Mayúsculas+Enter: otra línea', onclick: onSend }, sendIcon())),
     extra,
   );
 }
 
-function tarjetaEntrega(t) {
-  const f = fase(t);
+function deliveryCard(t) {
+  const f = phase(t);
   return el(
     'li',
-    { class: 'atencion', dataset: { tipo: 'entrega' } },
-    el('p', { class: 'atencion-cabeza' }, el('strong', {}, 'Entrega por revisar'), ' ', el('span', { class: 'folio' }, t.folio)),
-    el('p', {}, el('strong', {}, t.titulo)),
-    el('p', { class: 'aporte-resumen' }, resumenCorto(t, 200)),
-    el('p', { class: 'fila-meta' }, `${nombreAgente(t.agente)} la entregó ${hace(t.terminada)}`, f.hojas.length ? `, ${f.hechas} de ${f.hojas.length} encargos terminados` : '', f.fallidas ? `, ${f.fallidas} sin completar` : ''),
-    el('div', { class: 'acciones' }, el('button', { type: 'button', class: 'boton-principal', onclick: () => abrirTarea(t.id) }, 'Revisar entrega'), el('button', { type: 'button', class: 'boton', onclick: () => intentar(enviar(`/api/tareas/${t.id}/aprobar`), `${t.folio} aprobada`) }, 'Aprobar')),
+    { class: 'attention', dataset: { type: 'delivery' } },
+    el('p', { class: 'attention-head' }, el('strong', {}, 'Entrega por revisar'), ' ', el('span', { class: 'folio' }, t.folio)),
+    el('p', {}, el('strong', {}, t.title)),
+    el('p', { class: 'contribution-summary' }, shortSummary(t, 200)),
+    el('p', { class: 'row-meta' }, `${agentName(t.agent)} la entregó ${ago(t.finished)}`, f.leaves.length ? `, ${f.done} de ${f.leaves.length} encargos terminados` : '', f.failed ? `, ${f.failed} sin completar` : ''),
+    el('div', { class: 'actions' }, el('button', { type: 'button', class: 'primary-button', onclick: () => openTask(t.id) }, 'Revisar entrega'), el('button', { type: 'button', class: 'button', onclick: () => attempt(send(`/api/tasks/${t.id}/approve`), `${t.folio} aprobada`) }, 'Aprobar')),
   );
 }
 
-// Con varias entregas esperando, una tarjeta por cada una entierra lo demás:
-// se juntan en una sola, con una fila por entrega.
-let confirmarAprobarTodas = 0;
-function grupoEntregas(entregas) {
-  const pedir = Date.now() - confirmarAprobarTodas < 4000;
-  const aprobarTodas = async () => {
-    if (!pedir) {
-      confirmarAprobarTodas = Date.now();
-      pedirRender();
-      setTimeout(pedirRender, 4100);
+// With several deliveries waiting, one card each buries everything else:
+// they are grouped into one, with a row per delivery.
+let confirmAllApprove = 0;
+function deliveriesGroup(deliveries) {
+  const ask = Date.now() - confirmAllApprove < 4000;
+  const approveAll = async () => {
+    if (!ask) {
+      confirmAllApprove = Date.now();
+      askRender();
+      setTimeout(askRender, 4100);
       return;
     }
-    confirmarAprobarTodas = 0;
+    confirmAllApprove = 0;
     let n = 0;
-    for (const t of entregas) if (await intentar(enviar(`/api/tareas/${t.id}/aprobar`))) n++;
-    if (n) avisar(`${n} ${n === 1 ? 'entrega aprobada' : 'entregas aprobadas'}`);
+    for (const t of deliveries) if (await attempt(send(`/api/tasks/${t.id}/approve`))) n++;
+    if (n) notify(`${n} ${n === 1 ? 'entrega aprobada' : 'entregas aprobadas'}`);
   };
   return el(
     'li',
-    { class: 'atencion', dataset: { tipo: 'entrega' } },
-    el('p', { class: 'atencion-cabeza' }, el('strong', {}, `${entregas.length} entregas por revisar`)),
+    { class: 'attention', dataset: { type: 'delivery' } },
+    el('p', { class: 'attention-head' }, el('strong', {}, `${deliveries.length} entregas por revisar`)),
     el(
       'ul',
-      { class: 'entregas' },
-      entregas.map((t) =>
+      { class: 'deliveries' },
+      deliveries.map((t) =>
         el(
           'li',
           {},
-          el('button', { type: 'button', class: 'entrega-fila', title: 'Revisar esta entrega', onclick: () => abrirTarea(t.id) }, el('span', { class: 'fila-titulo' }, el('span', { class: 'folio' }, t.folio), t.titulo), el('span', { class: 'fila-meta' }, `${nombreAgente(t.agente)}, ${hace(t.terminada)}`)),
-          el('button', { type: 'button', class: 'boton', 'aria-label': `Aprobar ${t.folio}`, onclick: () => intentar(enviar(`/api/tareas/${t.id}/aprobar`), `${t.folio} aprobada`) }, 'Aprobar'),
+          el('button', { type: 'button', class: 'delivery-row', title: 'Revisar esta entrega', onclick: () => openTask(t.id) }, el('span', { class: 'row-title' }, el('span', { class: 'folio' }, t.folio), t.title), el('span', { class: 'row-meta' }, `${agentName(t.agent)}, ${ago(t.finished)}`)),
+          el('button', { type: 'button', class: 'button', 'aria-label': `Aprobar ${t.folio}`, onclick: () => attempt(send(`/api/tasks/${t.id}/approve`), `${t.folio} aprobada`) }, 'Aprobar'),
         ),
       ),
     ),
-    el('div', { class: 'acciones' }, el('button', { type: 'button', class: 'boton', dataset: { confirmar: pedir ? 'si' : 'no' }, onclick: aprobarTodas }, pedir ? `Confirma: aprobar las ${entregas.length} sin abrirlas` : 'Aprobar todas')),
+    el('div', { class: 'actions' }, el('button', { type: 'button', class: 'button', dataset: { confirm: ask ? 'yes' : 'no' }, onclick: approveAll }, ask ? `Confirma: aprobar las ${deliveries.length} sin abrirlas` : 'Aprobar todas')),
   );
 }
 
-function tarjetaFalla(t) {
+function failureCard(t) {
   return el(
     'li',
-    { class: 'atencion', dataset: { tipo: 'falla' } },
-    el('p', { class: 'atencion-cabeza' }, el('strong', {}, 'Falló'), ' ', el('span', { class: 'folio' }, t.folio), ` ${t.titulo}`),
-    el('p', { class: 'fila-meta' }, `${nombreAgente(t.agente)}: ${String(t.error ?? '').split('\n')[0].slice(0, 180)}`),
-    el('div', { class: 'acciones' }, t.tipo !== 'cadena' ? el('button', { type: 'button', class: 'boton', onclick: () => accionTarea(t.id, 'reintentar') }, 'Reintentar') : null, el('button', { type: 'button', class: 'boton', onclick: () => abrirTarea(t.id) }, 'Ver')),
+    { class: 'attention', dataset: { type: 'failure' } },
+    el('p', { class: 'attention-head' }, el('strong', {}, 'Falló'), ' ', el('span', { class: 'folio' }, t.folio), ` ${t.title}`),
+    el('p', { class: 'row-meta' }, `${agentName(t.agent)}: ${String(t.error ?? '').split('\n')[0].slice(0, 180)}`),
+    el('div', { class: 'actions' }, t.type !== 'chain' ? el('button', { type: 'button', class: 'button', onclick: () => taskAction(t.id, 'retry') }, 'Reintentar') : null, el('button', { type: 'button', class: 'button', onclick: () => openTask(t.id) }, 'Ver')),
   );
 }
 
-function tarjetaAviso(a) {
-  const prog = estado.programaciones.get(a.programacion);
+function noticeCard(a) {
+  const job = status.jobs.get(a.job);
   return el(
     'li',
-    { class: 'atencion', dataset: { tipo: a.tipo } },
-    el('p', { class: 'atencion-cabeza' }, el('strong', {}, a.tipo === 'alerta' ? 'Alerta' : 'Recordatorio'), ` ${a.titulo}`),
-    el('p', {}, a.texto),
-    el('p', { class: 'fila-meta' }, `${hace(a.t)}${a.veces > 1 ? `, ${a.veces} veces seguidas` : ''}`),
+    { class: 'attention', dataset: { type: a.type } },
+    el('p', { class: 'attention-head' }, el('strong', {}, a.type === 'alert' ? 'Alerta' : 'Recordatorio'), ` ${a.title}`),
+    el('p', {}, a.text),
+    el('p', { class: 'row-meta' }, `${ago(a.t)}${a.times > 1 ? `, ${a.times} veces seguidas` : ''}`),
     el(
       'div',
-      { class: 'acciones' },
-      prog && a.tipo === 'alerta' ? el('button', { type: 'button', class: 'boton', onclick: () => ejecutarProgramacion(prog.id) }, 'Revisar de nuevo') : null,
-      el('button', { type: 'button', class: 'boton', onclick: () => intentar(enviar(`/api/avisos/${a.id}/atender`)) }, a.tipo === 'alerta' ? 'Entendido' : 'Listo'),
+      { class: 'actions' },
+      job && a.type === 'alert' ? el('button', { type: 'button', class: 'button', onclick: () => executeJob(job.id) }, 'Revisar de nuevo') : null,
+      el('button', { type: 'button', class: 'button', onclick: () => attempt(send(`/api/notices/${a.id}/handle`)) }, a.type === 'alert' ? 'Entendido' : 'Listo'),
     ),
   );
 }
 
-function barraEtapas(f) {
-  const actual = f.etapas.indexOf(f.etapa);
+function stagesBar(f) {
+  const current = f.stages.indexOf(f.stage);
   return el(
     'ol',
-    { class: 'etapas', 'aria-label': 'Etapas de la petición' },
-    f.etapas.map((nombre, i) => el('li', { dataset: { estado: f.etapa === 'Aprobada' || i < actual ? 'hecha' : i === actual ? 'actual' : 'falta' }, 'aria-current': i === actual ? 'step' : null }, nombre)),
+    { class: 'stages', 'aria-label': 'Etapas de la petición' },
+    f.stages.map((name, i) => el('li', { dataset: { status: f.stage === 'Aprobada' || i < current ? 'done' : i === current ? 'current' : 'missing' }, 'aria-current': i === current ? 'step' : null }, name)),
   );
 }
 
-function tarjetaPeticion(t) {
-  const f = fase(t);
-  const ahora = f.activos.map((x) => `${nombreAgente(x.agente)} (${minuscula(estadoCorto(x))})`).join(', ');
+function requestCard(t) {
+  const f = phase(t);
+  const now = f.active.map((x) => `${agentName(x.agent)} (${lowercase(shortStatus(x))})`).join(', ');
   return el(
     'li',
     {},
     el(
       'button',
-      { type: 'button', class: 'peticion-tarjeta', dataset: { fase: f.clave }, style: { '--color-area': colorDe(t.agente) }, onclick: () => abrirTarea(t.id) },
-      el('span', { class: 'fila-titulo' }, t.prioridad === 'urgente' ? el('span', { class: 'marca-urgente' }, 'Urgente') : null, el('span', { class: 'folio' }, t.folio), t.titulo),
-      el('span', { class: 'peticion-linea' }, el('span', { class: 'chip', dataset: { fase: f.clave } }, f.nombre), t.ensayo ? el('span', { class: 'chip', dataset: { ensayo: 'si' } }, 'Ensayo') : null, (t.ronda ?? 1) > 1 ? el('span', { class: 'chip' }, `Ronda ${t.ronda}`) : null, el('span', { class: 'fila-meta' }, reloj(t.creada))),
-      f.hojas.length
-        ? el('span', { class: 'avance', role: 'img', 'aria-label': `${f.hechas} de ${f.hojas.length} encargos terminados` }, f.hojas.map((h) => el('i', { dataset: { estado: h.estado }, title: `${nombreAgente(h.agente)}: ${estadoCorto(h)}` })), el('span', { class: 'fila-meta' }, `${f.hechas} de ${f.hojas.length}`))
+      { type: 'button', class: 'request-card', dataset: { phase: f.key }, style: { '--color-area': colorOf(t.agent) }, onclick: () => openTask(t.id) },
+      el('span', { class: 'row-title' }, t.priority === 'urgent' ? el('span', { class: 'urgent-mark' }, 'Urgente') : null, el('span', { class: 'folio' }, t.folio), t.title),
+      el('span', { class: 'request-line' }, el('span', { class: 'chip', dataset: { phase: f.key } }, f.name), t.rehearsal ? el('span', { class: 'chip', dataset: { rehearsal: 'yes' } }, 'Ensayo') : null, (t.round ?? 1) > 1 ? el('span', { class: 'chip' }, `Ronda ${t.round}`) : null, el('span', { class: 'row-meta' }, clock(t.created))),
+      f.leaves.length
+        ? el('span', { class: 'progress', role: 'img', 'aria-label': `${f.done} de ${f.leaves.length} encargos terminados` }, f.leaves.map((h) => el('i', { dataset: { status: h.status }, title: `${agentName(h.agent)}: ${shortStatus(h)}` })), el('span', { class: 'row-meta' }, `${f.done} de ${f.leaves.length}`))
         : null,
-      el('span', { class: 'fila-meta' }, ahora ? `Ahora: ${ahora}` : t.estado === 'pendiente' ? `${nombreAgente(t.agente)}: ${minuscula(estadoCorto(t))}` : f.clave === 'pregunta' ? `${f.dudas.map((d) => nombreAgente(d.agente)).join(', ')} espera tu respuesta` : 'Encargos en la fila de cada agente'),
+      el('span', { class: 'row-meta' }, now ? `Ahora: ${now}` : t.status === 'pending' ? `${agentName(t.agent)}: ${lowercase(shortStatus(t))}` : f.key === 'question' ? `${f.questions.map((d) => agentName(d.agent)).join(', ')} espera tu respuesta` : 'Encargos en la fila de cada agente'),
     ),
   );
 }
 
-function vistaTablero() {
-  const todas = [...estado.tareas.values()].filter((t) => !t.archivada);
-  const raices = todas.filter(esRaiz);
-  const preguntas = todas.filter((t) => t.estado === 'pregunta').sort((a, b) => (a.pregunta?.t ?? 0) - (b.pregunta?.t ?? 0));
-  const entregas = raices.filter((t) => t.estado === 'hecha' && t.revision === 'pendiente').sort((a, b) => a.terminada - b.terminada);
-  const fallas = todas.filter((t) => t.estado === 'fallida' && !String(t.error).startsWith('No se pudo hacer porque') && (esRaiz(t) ? Date.now() - t.terminada < 86400_000 : !TERMINALES.has(raizDe(t).estado)));
-  const avisos = [...estado.avisos.values()].filter((a) => !a.atendido).sort((a, b) => (a.tipo === 'alerta' ? 0 : 1) - (b.tipo === 'alerta' ? 0 : 1) || b.t - a.t);
-  const atencion = preguntas.length + entregas.length + fallas.length + avisos.length;
-  const enMarcha = raices.filter((t) => !TERMINALES.has(t.estado)).sort((a, b) => ({ urgente: 0, normal: 1, baja: 2 })[a.prioridad] - ({ urgente: 0, normal: 1, baja: 2 })[b.prioridad] || a.creada - b.creada);
-  const cerradas = raices.filter((t) => TERMINALES.has(t.estado) && !(t.estado === 'hecha' && t.revision === 'pendiente')).sort((a, b) => b.terminada - a.terminada);
+function boardView() {
+  const all = [...status.tasks.values()].filter((t) => !t.archived);
+  const roots = all.filter(isRoot);
+  const questions = all.filter((t) => t.status === 'question').sort((a, b) => (a.question?.t ?? 0) - (b.question?.t ?? 0));
+  const deliveries = roots.filter((t) => t.status === 'done' && t.review === 'pending').sort((a, b) => a.finished - b.finished);
+  const failures = all.filter((t) => t.status === 'failed' && !String(t.error).startsWith('No se pudo hacer porque') && (isRoot(t) ? Date.now() - t.finished < 86400_000 : !TERMINAL.has(rootOf(t).status)));
+  const notices = [...status.notices.values()].filter((a) => !a.handled).sort((a, b) => (a.type === 'alert' ? 0 : 1) - (b.type === 'alert' ? 0 : 1) || b.t - a.t);
+  const attention = questions.length + deliveries.length + failures.length + notices.length;
+  const running = roots.filter((t) => !TERMINAL.has(t.status)).sort((a, b) => ({ urgent: 0, normal: 1, low: 2 })[a.priority] - ({ urgent: 0, normal: 1, low: 2 })[b.priority] || a.created - b.created);
+  const closed = roots.filter((t) => TERMINAL.has(t.status) && !(t.status === 'done' && t.review === 'pending')).sort((a, b) => b.finished - a.finished);
 
-  const nodo = el('div');
-  if (atencion) {
-    nodo.append(
-      el('section', { class: 'grupo', 'aria-label': 'Necesitan tu atención' }, el('h2', {}, el('span', {}, 'Necesitan tu atención'), el('span', { class: 'cuenta' }, String(atencion))), el('ul', { class: 'lista' }, preguntas.map(tarjetaPregunta), entregas.length > 2 ? grupoEntregas(entregas) : entregas.map(tarjetaEntrega), fallas.map(tarjetaFalla), avisos.map(tarjetaAviso))),
+  const node = el('div');
+  if (attention) {
+    node.append(
+      el('section', { class: 'group', 'aria-label': 'Necesitan tu atención' }, el('h2', {}, el('span', {}, 'Necesitan tu atención'), el('span', { class: 'account' }, String(attention))), el('ul', { class: 'list' }, questions.map(questionCard), deliveries.length > 2 ? deliveriesGroup(deliveries) : deliveries.map(deliveryCard), failures.map(failureCard), notices.map(noticeCard))),
     );
   }
-  nodo.append(
+  node.append(
     el(
       'section',
-      { class: 'grupo', 'aria-label': 'En marcha' },
-      el('h2', {}, el('span', {}, 'En marcha'), el('span', { class: 'cuenta' }, String(enMarcha.length))),
-      enMarcha.length
-        ? el('ul', { class: 'lista' }, enMarcha.map(tarjetaPeticion))
-        : el('p', { class: 'vacio' }, raices.length ? `No hay ${v('peticiones')} en curso.` : `Escribe abajo lo que necesitas. ${nombreAgente(estado.coordinador)} lo recibe, lo reparte y aquí sigues cada etapa hasta que lo apruebes.`),
+      { class: 'group', 'aria-label': 'En marcha' },
+      el('h2', {}, el('span', {}, 'En marcha'), el('span', { class: 'account' }, String(running.length))),
+      running.length
+        ? el('ul', { class: 'list' }, running.map(requestCard))
+        : el('p', { class: 'empty' }, roots.length ? `No hay ${v('requests')} en curso.` : `Escribe abajo lo que necesitas. ${agentName(status.coordinator)} lo recibe, lo reparte y aquí sigues cada etapa hasta que lo apruebes.`),
     ),
   );
-  if (cerradas.length) {
-    nodo.append(
+  if (closed.length) {
+    node.append(
       el(
         'section',
-        { class: 'grupo', 'aria-label': 'Cerradas' },
-        el('h2', {}, el('span', {}, 'Cerradas hace poco'), el('span', { class: 'cuenta' }, String(cerradas.length))),
+        { class: 'group', 'aria-label': 'Cerradas' },
+        el('h2', {}, el('span', {}, 'Cerradas hace poco'), el('span', { class: 'account' }, String(closed.length))),
         el(
           'ul',
-          { class: 'lista' },
-          cerradas.slice(0, 5).map((t) =>
+          { class: 'list' },
+          closed.slice(0, 5).map((t) =>
             el(
               'li',
               {},
               el(
                 'button',
-                { type: 'button', class: 'fila', dataset: { estado: t.estado }, style: { '--color-area': colorDe(t.agente) }, onclick: () => abrirTarea(t.id) },
-                el('span', { class: 'fila-titulo' }, el('span', { class: 'folio' }, t.folio), t.titulo),
-                el('span', { class: 'fila-meta' }, `${t.ensayo && t.estado !== 'hecha' ? 'Ensayo: ' : ''}${fase(t).nombre} ${hace(t.terminada)}, ${duracion(tiempos(t).total)} en total${(t.ronda ?? 1) > 1 ? `, ${t.ronda} rondas` : ''}`),
+                { type: 'button', class: 'row', dataset: { status: t.status }, style: { '--color-area': colorOf(t.agent) }, onclick: () => openTask(t.id) },
+                el('span', { class: 'row-title' }, el('span', { class: 'folio' }, t.folio), t.title),
+                el('span', { class: 'row-meta' }, `${t.rehearsal && t.status !== 'done' ? 'Ensayo: ' : ''}${phase(t).name} ${ago(t.finished)}, ${duration(times(t).total)} en total${(t.round ?? 1) > 1 ? `, ${t.round} rondas` : ''}`),
               ),
             ),
           ),
         ),
         el(
           'div',
-          { class: 'acciones' },
-          el('button', { type: 'button', class: 'boton', title: 'Las saca del tablero; quedan en Actividad, Historial', onclick: () => intentar(enviar('/api/archivar-cerradas'), cerradas.length === 1 ? '1 petición archivada.' : `${cerradas.length} peticiones archivadas.`) }, 'Archivar las cerradas'),
-          el('button', { type: 'button', class: 'boton', onclick: () => ((estado.pestana = 'actividad'), (estado.vistaActividad = 'historial'), (estado.historial.cargado = false), pedirRender()) }, 'Ver todo el historial'),
+          { class: 'actions' },
+          el('button', { type: 'button', class: 'button', title: 'Las saca del tablero; quedan en Actividad, Historial', onclick: () => attempt(send('/api/archive-closed'), closed.length === 1 ? '1 petición archivada.' : `${closed.length} peticiones archivadas.`) }, 'Archivar las cerradas'),
+          el('button', { type: 'button', class: 'button', onclick: () => ((status.tab = 'activity'), (status.activityView = 'history'), (status.history.loaded = false), askRender()) }, 'Ver todo el historial'),
         ),
       ),
     );
   }
-  return nodo;
+  return node;
 }
 
-function registro(entradas, { conAgente = false } = {}) {
+function log(entries, { withAgent = false } = {}) {
   return el(
     'ol',
-    { class: 'registro' },
-    entradas.map((e) => {
-      const tarea = conAgente && e.tarea ? estado.tareas.get(e.tarea) : null;
-      const texto = textoLimpio(e.texto);
+    { class: 'log' },
+    entries.map((e) => {
+      const task = withAgent && e.task ? status.tasks.get(e.task) : null;
+      const text = cleanText(e.text);
       return el(
         'li',
-        { dataset: { tipo: e.tipo } },
-        el('time', { datetime: new Date(e.t).toISOString() }, formatoHora.format(e.t)),
-        conAgente
-          ? el(tarea ? 'button' : 'span', tarea ? { type: 'button', class: 'registro-fila', onclick: () => abrirTarea(tarea.id) } : {}, el('span', { class: 'quien' }, nombreAgente(e.agente)), tarea ? el('span', { class: 'folio' }, tarea.folio) : null, el('span', { class: 'registro-texto' }, texto))
-          : el('span', {}, texto),
+        { dataset: { type: e.type } },
+        el('time', { datetime: new Date(e.t).toISOString() }, hourFormat.format(e.t)),
+        withAgent
+          ? el(task ? 'button' : 'span', task ? { type: 'button', class: 'log-row', onclick: () => openTask(task.id) } : {}, el('span', { class: 'who' }, agentName(e.agent)), task ? el('span', { class: 'folio' }, task.folio) : null, el('span', { class: 'log-text' }, text))
+          : el('span', {}, text),
       );
     }),
   );
 }
 
-function selectorPrioridad(valor, alCambiar, etiqueta = 'Prioridad') {
-  return el('label', { class: 'para' }, el('span', {}, etiqueta), el('select', { onchange: (e) => alCambiar(e.target.value) }, Object.entries(NOMBRE_PRIORIDAD).map(([v, n]) => el('option', { value: v, selected: v === valor ? true : null }, n))));
+function prioritySelector(value, onChange, label = 'Prioridad') {
+  return el('label', { class: 'inline-field' }, el('span', {}, label), el('select', { onchange: (e) => onChange(e.target.value) }, Object.entries(PRIORITY_NAME).map(([v, n]) => el('option', { value: v, selected: v === value ? true : null }, n))));
 }
 
-function arbolEncargos(t) {
-  const hijas = (t.hijas ?? []).map((id) => estado.tareas.get(id)).filter(Boolean);
-  if (!hijas.length) return null;
+function assignmentsTree(t) {
+  const children = (t.children ?? []).map((id) => status.tasks.get(id)).filter(Boolean);
+  if (!children.length) return null;
   return el(
     'ul',
-    { class: 'lista arbol' },
-    hijas.map((h) => {
-      const fila = filaTarea(h);
-      const sub = arbolEncargos(h);
-      if (sub) fila.append(sub);
-      return fila;
+    { class: 'list tree' },
+    children.map((h) => {
+      const row = taskRow(h);
+      const sub = assignmentsTree(h);
+      if (sub) row.append(sub);
+      return row;
     }),
   );
 }
 
-// ------------------------------------------------------------------ detalle de una petición o encargo
+// ------------------------------------------------------------------ detail of a request or assignment
 
-const textoLimpio = (x) => String(x ?? '').replace(/\/(?:Users|home)\/[^/\s]+\//g, '~/').replace(/\/root\//g, '~/');
+const cleanText = (x) => String(x ?? '').replace(/\/(?:Users|home)\/[^/\s]+\//g, '~/').replace(/\/root\//g, '~/');
 
-/** Separa una entrega en Resumen, Entregables, Pendientes y lo demás. */
-function secciones(texto) {
-  const salida = { resto: [] };
-  let actual = null;
-  let lineas = [];
-  const cerrar = () => {
-    const cuerpo = lineas.join('\n').trim();
-    if (actual && ['resumen', 'entregables', 'pendientes'].includes(actual.clave)) salida[actual.clave] = cuerpo;
-    else if (cuerpo) salida.resto.push(`${actual ? `## ${actual.titulo}\n` : ''}${cuerpo}`);
-    lineas = [];
+/** Splits a delivery into Summary, Deliverables, Pending and the rest. */
+function sections(text) {
+  const output = { rest: [] };
+  let current = null;
+  let lines = [];
+  const close = () => {
+    const body = lines.join('\n').trim();
+    if (current && ['summary', 'deliverables', 'pending'].includes(current.key)) output[current.key] = body;
+    else if (body) output.rest.push(`${current ? `## ${current.title}\n` : ''}${body}`);
+    lines = [];
   };
-  for (const l of textoLimpio(texto).split('\n')) {
+  for (const l of cleanText(text).split('\n')) {
     const m = l.match(/^#{1,3}\s+(.+?)\s*:?\s*$/);
     if (m) {
-      cerrar();
-      actual = { titulo: m[1], clave: m[1].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '') };
-    } else lineas.push(l);
+      close();
+      current = { title: m[1], key: m[1].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '') };
+    } else lines.push(l);
   }
-  cerrar();
-  salida.resto = salida.resto.join('\n\n');
-  return salida;
+  close();
+  output.rest = output.rest.join('\n\n');
+  return output;
 }
 
 /**
- * Una entrega es una conversación: el mensaje del agente arriba y el detalle
- * (lo técnico) después de «## Detalle». Las entregas con el formato anterior
- * (Resumen, Entregables, Pendientes) se leen igual: el resumen es el mensaje.
+ * A delivery is a conversation: the agent's message on top and the detail
+ * (the technical part) after «## Detalle». Deliveries in the earlier format
+ * (Resumen, Entregables, Pendientes) read the same: the summary is the message.
  */
-function partirEntrega(texto) {
-  const limpio = textoLimpio(texto ?? '').trim();
-  const corte = limpio.match(/^#{1,3}\s*Detalle\s*:?\s*$/im);
-  if (corte) return { mensaje: limpio.slice(0, corte.index).trim(), detalle: limpio.slice(corte.index + corte[0].length).trim() || null };
-  const s = secciones(limpio);
-  if (s.resumen !== undefined) {
-    const sinPendientes = !s.pendientes || /^[-*\s]*(ninguno|ninguna|nada)\.?$/i.test(s.pendientes);
-    const detalle = [s.resto, s.entregables ? `### Entregables\n${s.entregables}` : '', sinPendientes ? '' : `### Pendientes\n${s.pendientes}`].filter(Boolean).join('\n\n');
-    return { mensaje: s.resumen, detalle: detalle || null };
+function splitDelivery(text) {
+  const clean = cleanText(text ?? '').trim();
+  const cut = clean.match(/^#{1,3}\s*Detalle\s*:?\s*$/im);
+  if (cut) return { message: clean.slice(0, cut.index).trim(), detail: clean.slice(cut.index + cut[0].length).trim() || null };
+  const s = sections(clean);
+  if (s.summary !== undefined) {
+    const withoutPending = !s.pending || /^[-*\s]*(ninguno|ninguna|nada)\.?$/i.test(s.pending);
+    const detail = [s.rest, s.deliverables ? `### Entregables\n${s.deliverables}` : '', withoutPending ? '' : `### Pendientes\n${s.pending}`].filter(Boolean).join('\n\n');
+    return { message: s.summary, detail: detail || null };
   }
-  return { mensaje: limpio, detalle: null };
+  return { message: clean, detail: null };
 }
 
-function resumenCorto(t, largo = 220) {
-  const texto = partirEntrega(t.resultado ?? '').mensaje.replace(/[#*`>|]/g, '').replace(/\s+/g, ' ').trim();
-  return texto.length > largo ? `${texto.slice(0, largo - 1)}…` : texto;
+function shortSummary(t, long = 220) {
+  const text = splitDelivery(t.result ?? '').message.replace(/[#*`>|]/g, '').replace(/\s+/g, ' ').trim();
+  return text.length > long ? `${text.slice(0, long - 1)}…` : text;
 }
 
 /**
- * Un <details> que recuerda si lo abriste. La vista se vuelve a dibujar con cada
- * novedad de la oficina; sin esto, lo que desplegabas se cerraba solo a los segundos.
+ * A <details> that remembers whether you opened it. The view is redrawn with every
+ * change in the office; without this, what you expanded closed by itself after a few seconds.
  */
-function desplegable(clave, atributos, ...hijos) {
-  if (!clave) return el('details', atributos, ...hijos);
-  return el('details', { ...atributos, open: estado.gruposAbiertos.has(clave) ? true : null, ontoggle: (ev) => (ev.target.open ? estado.gruposAbiertos.add(clave) : estado.gruposAbiertos.delete(clave)) }, ...hijos);
+function collapsible(key, attributes, ...children) {
+  if (!key) return el('details', attributes, ...children);
+  return el('details', { ...attributes, open: status.openGroups.has(key) ? true : null, ontoggle: (ev) => (ev.target.open ? status.openGroups.add(key) : status.openGroups.delete(key)) }, ...children);
 }
 
 /**
- * La respuesta completa en una ventana ancha, para leer con calma lo que en el
- * panel queda angosto (tablas, rutas, listas largas). Vive fuera del panel, así
- * que no se cierra ni se mueve cuando la oficina redibuja.
+ * The full answer in a wide window, to read calmly what is narrow in the
+ * panel (tables, paths, long lists). It lives outside the panel, so
+ * it does not close or move when the office redraws.
  */
-function abrirLectura({ titulo, texto, archivos = [] }) {
-  const { mensaje, detalle } = partirEntrega(texto);
-  let caja = document.getElementById('lectura');
-  if (!caja) {
-    caja = el('dialog', { id: 'lectura', class: 'lectura', 'aria-labelledby': 'lectura-titulo' });
-    caja.addEventListener('click', (ev) => ev.target === caja && caja.close());
-    document.body.append(caja);
+function openRead({ title, text, files = [] }) {
+  const { message, detail } = splitDelivery(text);
+  let box = document.getElementById('read');
+  if (!box) {
+    box = el('dialog', { id: 'read', class: 'read', 'aria-labelledby': 'read-title' });
+    box.addEventListener('click', (ev) => ev.target === box && box.close());
+    document.body.append(box);
   }
-  caja.replaceChildren(
+  box.replaceChildren(
     el(
       'div',
-      { class: 'lectura-cabeza' },
-      el('h2', { id: 'lectura-titulo' }, titulo),
-      el('button', { type: 'button', class: 'boton boton-chico', onclick: (ev) => copiarTexto(texto, ev.currentTarget) }, 'Copiar'),
-      el('button', { type: 'button', class: 'mini', 'aria-label': 'Cerrar', title: 'Cerrar (Esc)', onclick: () => caja.close() }, '×'),
+      { class: 'read-head' },
+      el('h2', { id: 'read-title' }, title),
+      el('button', { type: 'button', class: 'button small-button', onclick: (ev) => copyText(text, ev.currentTarget) }, 'Copiar'),
+      el('button', { type: 'button', class: 'mini', 'aria-label': 'Cerrar', title: 'Cerrar (Esc)', onclick: () => box.close() }, '×'),
     ),
     el(
       'div',
-      { class: 'lectura-cuerpo' },
-      el('div', { class: 'lectura-mensaje' }, md(mensaje || 'Terminé.')),
-      detalle ? el('div', { class: 'lectura-detalle' }, md(detalle)) : null,
-      archivos.length ? [el('h3', { class: 'entrega-titulo' }, archivos.length === 1 ? 'Archivo' : `Archivos (${archivos.length})`), listaArchivos(archivos)] : null,
+      { class: 'read-body' },
+      el('div', { class: 'read-message' }, md(message || 'Terminé.')),
+      detail ? el('div', { class: 'read-detail' }, md(detail)) : null,
+      files.length ? [el('h3', { class: 'delivery-title' }, files.length === 1 ? 'Archivo' : `Archivos (${files.length})`), filesList(files)] : null,
     ),
   );
-  caja.showModal();
-  caja.querySelector('.lectura-cuerpo').scrollTop = 0;
+  box.showModal();
+  box.querySelector('.read-body').scrollTop = 0;
 }
 
-async function copiarTexto(texto, boton) {
+async function copyText(text, button) {
   try {
-    await navigator.clipboard.writeText(texto);
-    if (boton) {
-      const antes = boton.textContent;
-      boton.textContent = 'Copiado';
-      setTimeout(() => (boton.textContent = antes), 1500);
+    await navigator.clipboard.writeText(text);
+    if (button) {
+      const before = button.textContent;
+      button.textContent = 'Copiado';
+      setTimeout(() => (button.textContent = before), 1500);
     }
   } catch {
-    avisar('No se pudo copiar: el navegador no dio permiso.', 'error');
+    notify('No se pudo copiar: el navegador no dio permiso.', 'error');
   }
 }
 
 /**
- * El mensaje del agente y, plegado, el detalle con sus archivos. `clave` hace que
- * el detalle siga abierto entre redibujos; `titulo` es el de la ventana de lectura.
+ * The agent's message and, collapsed, the detail with its files. `key` keeps the
+ * detail open between redraws; `title` is the reading window's.
  */
-function bloqueEntrega(texto, archivos = [], clave = null, titulo = 'Respuesta completa') {
-  const { mensaje, detalle } = partirEntrega(texto);
-  const hayDetalle = detalle || archivos.length;
+function deliveryBlock(text, files = [], key = null, title = 'Respuesta completa') {
+  const { message, detail } = splitDelivery(text);
+  const hasDetail = detail || files.length;
   return [
-    el('div', { class: 'msg-cuerpo' }, md(mensaje || 'Terminé.')),
-    hayDetalle
-      ? desplegable(
-          clave && `detalle:${clave}`,
-          { class: 'detalle-entrega' },
-          el('summary', {}, archivos.length ? `Ver el detalle y ${archivos.length === 1 ? 'el archivo' : `los ${archivos.length} archivos`}` : 'Ver el detalle'),
-          el('button', { type: 'button', class: 'enlace leer-grande', onclick: () => abrirLectura({ titulo, texto, archivos }) }, 'Leer en grande'),
-          detalle ? el('div', { class: 'detalle-entrega-cuerpo' }, md(detalle)) : null,
-          archivos.length ? [el('h4', { class: 'entrega-titulo' }, archivos.length === 1 ? 'Archivo' : `Archivos (${archivos.length})`), listaArchivos(archivos)] : null,
+    el('div', { class: 'msg-body' }, md(message || 'Terminé.')),
+    hasDetail
+      ? collapsible(
+          key && `detalle:${key}`,
+          { class: 'delivery-detail' },
+          el('summary', {}, files.length ? `Ver el detalle y ${files.length === 1 ? 'el archivo' : `los ${files.length} archivos`}` : 'Ver el detalle'),
+          el('button', { type: 'button', class: 'link read-large', onclick: () => openRead({ title, text, files }) }, 'Leer en grande'),
+          detail ? el('div', { class: 'delivery-detail-body' }, md(detail)) : null,
+          files.length ? [el('h4', { class: 'delivery-title' }, files.length === 1 ? 'Archivo' : `Archivos (${files.length})`), filesList(files)] : null,
         )
       : null,
   ];
 }
 
-function listaArchivos(archivos) {
+function filesList(files) {
   return el(
     'ul',
-    { class: 'archivos' },
-    archivos.map((ruta) => {
-      const corta = textoLimpio(ruta);
-      const corte = corta.lastIndexOf('/');
-      return el('li', {}, el('span', {}, el('strong', {}, corta.slice(corte + 1)), el('span', { class: 'archivo-carpeta' }, corta.slice(0, corte + 1))), el('button', { type: 'button', class: 'mini', title: 'Copiar la ruta', 'aria-label': `Copiar la ruta de ${corta.slice(corte + 1)}`, onclick: () => copiar(ruta) }, '⧉'));
+    { class: 'files' },
+    files.map((filePath) => {
+      const short = cleanText(filePath);
+      const cut = short.lastIndexOf('/');
+      return el('li', {}, el('span', {}, el('strong', {}, short.slice(cut + 1)), el('span', { class: 'file-folder' }, short.slice(0, cut + 1))), el('button', { type: 'button', class: 'mini', title: 'Copiar la ruta', 'aria-label': `Copiar la ruta de ${short.slice(cut + 1)}`, onclick: () => copy(filePath) }, '⧉'));
     }),
   );
 }
 
-function adjuntosDelMensaje(adjuntos) {
-  if (!adjuntos?.length) return null;
+function attachmentsOfMessage(attachments) {
+  if (!attachments?.length) return null;
   return el(
     'ul',
-    { class: 'adjuntos adjuntos-msg' },
-    adjuntos.map((a) =>
+    { class: 'attachments attachments-msg' },
+    attachments.map((a) =>
       el(
         'li',
-        { class: 'adjunto', dataset: { tipo: a.tipo }, title: textoLimpio(a.ruta) },
-        a.tipo === 'imagen' ? el('a', { href: `/api/adjuntos/ver?ruta=${encodeURIComponent(a.ruta)}`, target: '_blank', rel: 'noopener' }, el('img', { src: `/api/adjuntos/ver?ruta=${encodeURIComponent(a.ruta)}`, alt: a.nombre, loading: 'lazy' })) : el('span', { class: 'adjunto-icono', 'aria-hidden': 'true' }, a.tipo === 'carpeta' ? '▤' : '▧'),
-        el('span', { class: 'adjunto-nombre' }, a.tipo === 'carpeta' ? textoLimpio(a.ruta) : a.nombre),
+        { class: 'attachment', dataset: { type: a.type }, title: cleanText(a.path) },
+        a.type === 'image' ? el('a', { href: `/api/attachments/view?path=${encodeURIComponent(a.path)}`, target: '_blank', rel: 'noopener' }, el('img', { src: `/api/attachments/view?ruta=${encodeURIComponent(a.path)}`, alt: a.name, loading: 'lazy' })) : el('span', { class: 'attachment-icon', 'aria-hidden': 'true' }, a.type === 'folder' ? '▤' : '▧'),
+        el('span', { class: 'attachment-name' }, a.type === 'folder' ? cleanText(a.path) : a.name),
       ),
     ),
   );
 }
 
-function mensaje({ de, etiqueta, texto, t, adjuntos }) {
-  const tuyo = !de;
+function message({ from, label, text, t, attachments }) {
+  const yours = !from;
   return el(
     'div',
-    { class: 'msg', dataset: { de: tuyo ? 'tu' : 'agente' }, style: tuyo ? null : { '--color-area': colorDe(de) } },
-    el('p', { class: 'msg-cabeza' }, tuyo ? null : el('span', { class: 'avatar-mini', 'aria-hidden': 'true' }, nombreAgente(de).slice(0, 1)), el('strong', {}, etiqueta), el('time', {}, formatoHora.format(t))),
-    el('div', { class: 'msg-cuerpo' }, md(textoLimpio(texto))),
-    adjuntosDelMensaje(adjuntos),
+    { class: 'msg', dataset: { from: yours ? 'you' : 'agent' }, style: yours ? null : { '--color-area': colorOf(from) } },
+    el('p', { class: 'msg-head' }, yours ? null : el('span', { class: 'avatar-mini', 'aria-hidden': 'true' }, agentName(from).slice(0, 1)), el('strong', {}, label), el('time', {}, hourFormat.format(t))),
+    el('div', { class: 'msg-body' }, md(cleanText(text))),
+    attachmentsOfMessage(attachments),
   );
 }
 
-/** Lo que pasó con una tarea, en orden: pedido, preguntas, cambios y entregas. */
-function hilo(t) {
+/** What happened with a task, in order: request, questions, changes and deliveries. */
+function thread(t) {
   const ev = [];
-  const autor = t.creada_por === 'usuario' ? null : t.creada_por;
-  // Lo adjuntado después (en respuestas o cambios) se ve en su mensaje; lo demás, en el pedido.
-  const despues = new Set([...(t.respuestas ?? []), ...(t.cambios ?? []), ...(t.padre ? [] : arbol(t).flatMap((d) => (d.id === t.id ? [] : d.respuestas ?? [])))].flatMap((x) => (x.adjuntos ?? []).map((a) => a.ruta)));
-  ev.push({ t: t.creada, tipo: 'msg', de: autor, texto: t.instrucciones, etiqueta: autor ? `${nombreAgente(autor)}, al encargarlo` : t.programacion ? 'Tarea programada' : 'Tú', adjuntos: (t.adjuntos ?? []).filter((a) => !despues.has(a.ruta)) });
-  for (const r of t.respuestas ?? []) {
-    ev.push({ t: r.desde ?? r.t - 1, tipo: 'msg', de: t.agente, texto: r.pregunta, etiqueta: nombreAgente(t.agente) });
-    ev.push({ t: r.t, tipo: 'msg', de: null, texto: r.respuesta, etiqueta: 'Tú', adjuntos: r.adjuntos });
+  const author = t.created_by === 'user' ? null : t.created_by;
+  // What was attached later (in answers or changes) shows in its message; the rest, in the request.
+  const after = new Set([...(t.answers ?? []), ...(t.changes ?? []), ...(t.parent ? [] : tree(t).flatMap((d) => (d.id === t.id ? [] : d.answers ?? [])))].flatMap((x) => (x.attachments ?? []).map((a) => a.path)));
+  ev.push({ t: t.created, type: 'msg', from: author, text: t.instructions, label: author ? `${agentName(author)}, al encargarlo` : t.job ? 'Tarea programada' : 'Tú', attachments: (t.attachments ?? []).filter((a) => !after.has(a.path)) });
+  for (const r of t.answers ?? []) {
+    ev.push({ t: r.since ?? r.t - 1, type: 'msg', from: t.agent, text: r.question, label: agentName(t.agent) });
+    ev.push({ t: r.t, type: 'msg', from: null, text: r.answer, label: 'Tú', attachments: r.attachments });
   }
-  for (const c of t.cambios ?? []) ev.push({ t: c.t, tipo: 'msg', de: null, texto: c.texto, etiqueta: 'Tú', adjuntos: c.adjuntos });
-  // En la petición se ve toda la conversación: también lo que te preguntaron los del equipo.
-  if (!t.padre) {
-    for (const d of arbol(t)) {
+  for (const c of t.changes ?? []) ev.push({ t: c.t, type: 'msg', from: null, text: c.text, label: 'Tú', attachments: c.attachments });
+  // The request shows the whole conversation: also what the team members asked you.
+  if (!t.parent) {
+    for (const d of tree(t)) {
       if (d.id === t.id) continue;
-      for (const r of d.respuestas ?? []) {
-        ev.push({ t: r.desde ?? r.t - 1, tipo: 'msg', de: d.agente, texto: r.pregunta, etiqueta: nombreAgente(d.agente) });
-        ev.push({ t: r.t, tipo: 'msg', de: null, texto: r.respuesta, etiqueta: 'Tú', adjuntos: r.adjuntos });
+      for (const r of d.answers ?? []) {
+        ev.push({ t: r.since ?? r.t - 1, type: 'msg', from: d.agent, text: r.question, label: agentName(d.agent) });
+        ev.push({ t: r.t, type: 'msg', from: null, text: r.answer, label: 'Tú', attachments: r.attachments });
       }
     }
   }
-  for (const d of t.devoluciones ?? []) ev.push({ t: d.t, tipo: 'msg', de: d.por, texto: d.motivo, etiqueta: `${nombreAgente(d.por)} lo devolvió para corregir` });
-  for (const a of t.actividad ?? []) {
-    if (a.tipo === 'delegacion') ev.push({ t: a.t, tipo: 'nota', texto: t.tipo === 'cadena' ? a.texto : `${nombreAgente(t.agente)} ${minuscula(a.texto)}` });
-    if (a.tipo === 'devolucion' && !t.devoluciones?.some((d) => d.t === a.t)) ev.push({ t: a.t, tipo: 'nota', texto: a.texto });
+  for (const d of t.returns ?? []) ev.push({ t: d.t, type: 'msg', from: d.by, text: d.reason, label: `${agentName(d.by)} lo devolvió para corregir` });
+  for (const a of t.activity ?? []) {
+    if (a.type === 'delegation') ev.push({ t: a.t, type: 'note', text: t.type === 'chain' ? a.text : `${agentName(t.agent)} ${lowercase(a.text)}` });
+    if (a.type === 'return' && !t.returns?.some((d) => d.t === a.t)) ev.push({ t: a.t, type: 'note', text: a.text });
   }
-  if (!t.padre) {
-    const entregas = t.entregas ?? [];
-    entregas.forEach((e, i) => ev.push({ t: e.t, tipo: 'entrega', ronda: e.ronda, resultado: e.resultado, vigente: i === entregas.length - 1 && t.estado === 'hecha', varias: entregas.length > 1 || (t.ronda ?? 1) > 1 }));
-  } else if (t.estado === 'hecha' && t.resultado) {
-    ev.push({ t: t.terminada, tipo: 'entrega', resultado: t.resultado, vigente: true });
+  if (!t.parent) {
+    const deliveries = t.deliveries ?? [];
+    deliveries.forEach((e, i) => ev.push({ t: e.t, type: 'delivery', round: e.round, result: e.result, current: i === deliveries.length - 1 && t.status === 'done', many: deliveries.length > 1 || (t.round ?? 1) > 1 }));
+  } else if (t.status === 'done' && t.result) {
+    ev.push({ t: t.finished, type: 'delivery', result: t.result, current: true });
   }
-  if (t.aprobada) ev.push({ t: t.aprobada, tipo: 'nota', texto: 'Aprobaste la entrega.' });
+  if (t.approved) ev.push({ t: t.approved, type: 'note', text: 'Aprobaste la entrega.' });
   return ev.sort((a, b) => a.t - b.t);
 }
 
-function tarjetaEstado(t, f) {
-  if (TERMINALES.has(t.estado) || t.estado === 'pregunta') return null;
-  const lineas = [];
+function statusCard(t, f) {
+  if (TERMINAL.has(t.status) || t.status === 'question') return null;
+  const lines = [];
   if (f) {
-    if (f.hojas.length) lineas.push(`${f.hechas} de ${f.hojas.length} encargos terminados.`);
-    for (const x of f.activos) lineas.push(`${nombreAgente(x.agente)}: ${minuscula(estadoCorto(x))}.`);
-    if (!f.activos.length && t.estado === 'pendiente') lineas.push(`${nombreAgente(t.agente)}: ${minuscula(estadoCorto(t))}.`);
-    if (f.dudas.length) lineas.push('Hay una pregunta esperando tu respuesta.');
-  } else lineas.push(`${nombreAgente(t.agente)}: ${minuscula(estadoCorto(t))}.`);
-  return el('section', { class: 'estado-actual' }, el('p', { class: 'msg-cabeza' }, el('strong', {}, f ? f.nombre : NOMBRE_ESTADO[t.estado] ?? t.estado), el('span', { class: 'fila-meta' }, 'lleva ', reloj(t.creada))), lineas.map((l) => el('p', {}, l)));
+    if (f.leaves.length) lines.push(`${f.done} de ${f.leaves.length} encargos terminados.`);
+    for (const x of f.active) lines.push(`${agentName(x.agent)}: ${lowercase(shortStatus(x))}.`);
+    if (!f.active.length && t.status === 'pending') lines.push(`${agentName(t.agent)}: ${lowercase(shortStatus(t))}.`);
+    if (f.questions.length) lines.push('Hay una pregunta esperando tu respuesta.');
+  } else lines.push(`${agentName(t.agent)}: ${lowercase(shortStatus(t))}.`);
+  return el('section', { class: 'current-status' }, el('p', { class: 'msg-head' }, el('strong', {}, f ? f.name : STATUS_NAME[t.status] ?? t.status), el('span', { class: 'row-meta' }, 'lleva ', clock(t.created))), lines.map((l) => el('p', {}, l)));
 }
 
-function quienHizoQue(t, f) {
-  if (!f?.hojas.length) return null;
+function whoDidWhat(t, f) {
+  if (!f?.leaves.length) return null;
   return [
-    el('h3', {}, TERMINALES.has(t.estado) ? 'Quién hizo qué' : 'Quién hace qué'),
+    el('h3', {}, TERMINAL.has(t.status) ? 'Quién hizo qué' : 'Quién hace qué'),
     el(
       'ul',
-      { class: 'lista aportes' },
-      f.hojas.map((h) =>
+      { class: 'list aportes' },
+      f.leaves.map((h) =>
         el(
           'li',
-          { style: { '--color-area': colorDe(h.agente) } },
-          el('button', { type: 'button', class: 'aporte', dataset: { estado: h.estado }, onclick: () => abrirTarea(h.id) }, el('span', { class: 'aporte-cabeza' }, el('strong', {}, nombreAgente(h.agente)), h.estado === 'hecha' ? el('span', { class: 'fila-meta' }, duracion(tiempos(h).trabajo)) : null), el('span', { class: 'aporte-titulo' }, h.titulo), h.estado !== 'hecha' && !h.error ? el('span', { class: 'aporte-resumen', dataset: { vivo: String(h.estado === 'en_curso') } }, estadoCorto(h)) : null, h.estado === 'hecha' && h.resultado ? el('span', { class: 'aporte-resumen' }, resumenCorto(h, 180)) : null, h.error ? el('span', { class: 'aporte-resumen nota-falla' }, String(h.error).split('\n')[0]) : null),
+          { style: { '--color-area': colorOf(h.agent) } },
+          el('button', { type: 'button', class: 'contribution', dataset: { status: h.status }, onclick: () => openTask(h.id) }, el('span', { class: 'contribution-head' }, el('strong', {}, agentName(h.agent)), h.status === 'done' ? el('span', { class: 'row-meta' }, duration(times(h).work)) : null), el('span', { class: 'contribution-title' }, h.title), h.status !== 'done' && !h.error ? el('span', { class: 'contribution-summary', dataset: { live: String(h.status === 'in_progress') } }, shortStatus(h)) : null, h.status === 'done' && h.result ? el('span', { class: 'contribution-summary' }, shortSummary(h, 180)) : null, h.error ? el('span', { class: 'contribution-summary failure-note' }, String(h.error).split('\n')[0]) : null),
         ),
       ),
     ),
   ];
 }
 
-function burbujaAgente(agente, etiqueta, hora, cuerpo, extra = {}) {
+function agentBubble(agent, label, hour, body, extra = {}) {
   return el(
     'div',
-    { class: 'msg', dataset: { de: 'agente', ...(extra.dataset ?? {}) }, style: { '--color-area': colorDe(agente) } },
-    el('p', { class: 'msg-cabeza' }, el('span', { class: 'avatar-mini', 'aria-hidden': 'true' }, nombreAgente(agente).slice(0, 1)), el('strong', {}, etiqueta), hora ? el('time', {}, formatoHora.format(hora)) : null),
-    cuerpo,
+    { class: 'msg', dataset: { from: 'agent', ...(extra.dataset ?? {}) }, style: { '--color-area': colorOf(agent) } },
+    el('p', { class: 'msg-head' }, el('span', { class: 'avatar-mini', 'aria-hidden': 'true' }, agentName(agent).slice(0, 1)), el('strong', {}, label), hour ? el('time', {}, hourFormat.format(hour)) : null),
+    body,
   );
 }
 
-/** Las preguntas que esperan tu respuesta en esta petición (de quien sea del equipo). */
-function preguntasAbiertas(t, f) {
-  const lista = [];
-  if (t.estado === 'pregunta') lista.push(t);
-  for (const d of f?.dudas ?? []) if (d.id !== t.id) lista.push(d);
-  return lista;
+/** The questions waiting for your answer in this request (from anyone on the team). */
+function openQuestions(t, f) {
+  const list = [];
+  if (t.status === 'question') list.push(t);
+  for (const d of f?.questions ?? []) if (d.id !== t.id) list.push(d);
+  return list;
 }
 
-// Una sola caja al pie de la conversación: si alguien te preguntó, le respondes;
-// si ya entregaron, le escribes al responsable (cambios o lo que siga).
-function compositor(t, f, abiertas) {
-  if (t.archivada) return el('p', { class: 'nota-hilo' }, 'Esta petición está en el archivo: solo lectura.');
-  const raiz = esRaiz(t);
-  if (abiertas.length) {
-    const p = abiertas[0];
+// A single box at the foot of the conversation: if someone asked you, you answer;
+// if they already delivered, you write to the owner (changes or what comes next).
+function composer(t, f, open) {
+  if (t.archived) return el('p', { class: 'thread-note' }, 'Esta petición está en el archivo: solo lectura.');
+  const root = isRoot(t);
+  if (open.length) {
+    const p = open[0];
     return el(
       'div',
-      { class: 'compositor' },
-      el('p', { class: 'compositor-para' }, `Respóndele a ${nombreAgente(p.agente)}`, abiertas.length > 1 ? el('span', { class: 'fila-meta' }, ` · ${abiertas.length - 1} ${abiertas.length === 2 ? 'pregunta más' : 'preguntas más'} después`) : null),
-      cajaEnvio(`r:${p.id}`, p.pregunta?.opciones?.length ? 'O escribe otra respuesta…' : 'Escribe tu respuesta…', `Respuesta para ${nombreAgente(p.agente)}`, () => responderPregunta(p)),
+      { class: 'composer' },
+      el('p', { class: 'composer-for' }, `Respóndele a ${agentName(p.agent)}`, open.length > 1 ? el('span', { class: 'row-meta' }, ` · ${open.length - 1} ${open.length === 2 ? 'pregunta más' : 'preguntas más'} después`) : null),
+      sendingBox(`r:${p.id}`, p.question?.options?.length ? 'O escribe otra respuesta…' : 'Escribe tu respuesta…', `Respuesta para ${agentName(p.agent)}`, () => replyQuestion(p)),
     );
   }
-  if (!(raiz && t.estado === 'hecha')) return null;
-  const pendiente = t.revision === 'pendiente';
+  if (!(root && t.status === 'done')) return null;
+  const pending = t.review === 'pending';
   return el(
     'div',
-    { class: 'compositor' },
+    { class: 'composer' },
     el(
       'div',
-      { class: 'compositor-acciones' },
-      pendiente ? el('button', { type: 'button', class: 'boton-principal boton-chico', onclick: () => intentar(enviar(`/api/tareas/${t.id}/aprobar`), 'Listo, quedó aprobada') }, 'Me sirve, aprobar') : el('span', { class: 'fila-meta' }, t.revision === 'ensayo' ? 'Ensayo: no hace falta aprobarlo.' : 'Aprobada.'),
-      el('button', { type: 'button', class: 'boton boton-chico', onclick: () => copiar(partirEntrega(t.resultado).mensaje) }, 'Copiar'),
+      { class: 'composer-actions' },
+      pending ? el('button', { type: 'button', class: 'primary-button small-button', onclick: () => attempt(send(`/api/tasks/${t.id}/approve`), 'Listo, quedó aprobada') }, 'Me sirve, aprobar') : el('span', { class: 'row-meta' }, t.review === 'rehearsal' ? 'Ensayo: no hace falta aprobarlo.' : 'Aprobada.'),
+      el('button', { type: 'button', class: 'button small-button', onclick: () => copy(splitDelivery(t.result).message) }, 'Copiar'),
     ),
-    cajaEnvio(`c:${t.id}`, `Escríbele a ${nombreAgente(t.agente)}: pide un cambio o sigue la conversación…`, `Mensaje para ${nombreAgente(t.agente)}`, () => pedirCambios(t)),
+    sendingBox(`c:${t.id}`, `Escríbele a ${agentName(t.agent)}: pide un cambio o sigue la conversación…`, `Mensaje para ${agentName(t.agent)}`, () => askChanges(t)),
   );
 }
 
-function vistaRespuesta(t, f) {
-  const raiz = esRaiz(t);
-  // Solo los archivos de la ronda vigente: los de rondas anteriores ya fueron reemplazados.
-  const archivos = [...new Set([...(raiz && (t.ronda ?? 1) > 1 ? [] : t.archivos ?? []), ...deEstaRonda(t, arbol(t)).flatMap((h) => h.archivos ?? [])])];
-  const abiertas = preguntasAbiertas(t, f);
+function answerView(t, f) {
+  const root = isRoot(t);
+  // Only the files of the current round: those from earlier rounds were already replaced.
+  const files = [...new Set([...(root && (t.round ?? 1) > 1 ? [] : t.files ?? []), ...thisRound(t, tree(t)).flatMap((h) => h.files ?? [])])];
+  const open = openQuestions(t, f);
   return [
     el(
       'div',
-      { class: 'conversacion' },
-      hilo(t).map((e) => {
-        if (e.tipo === 'msg') return mensaje(e);
-        if (e.tipo === 'nota') return el('p', { class: 'nota-hilo' }, `${formatoHora.format(e.t)}  ${e.texto}`);
-        const etiqueta = `${nombreAgente(t.agente)}${e.varias ? `, ronda ${e.ronda}` : ''}`;
-        const clave = `${t.id}:${e.ronda ?? 1}:${e.t}`;
-        const titulo = `${t.folio} · respuesta de ${etiqueta}`;
-        if (!e.vigente) return desplegable(`vieja:${clave}`, { class: 'entrega-vieja' }, el('summary', {}, `Respuesta anterior de ${etiqueta} (${formatoHora.format(e.t)})`), el('div', { class: 'msg', dataset: { de: 'agente' } }, bloqueEntrega(e.resultado, [], `vieja:${clave}`, titulo)));
-        return burbujaAgente(t.agente, etiqueta, e.t, [
-          raiz && f?.fallidas ? el('p', { class: 'nota-falla' }, `Ojo: ${f.fallidas} ${f.fallidas === 1 ? 'parte no se completó' : 'partes no se completaron'}.`) : null,
-          t.tipo === 'cadena' ? el('div', { class: 'msg-cuerpo' }, md(textoLimpio(e.resultado))) : bloqueEntrega(e.resultado, archivos, clave, titulo),
+      { class: 'conversation' },
+      thread(t).map((e) => {
+        if (e.type === 'msg') return message(e);
+        if (e.type === 'note') return el('p', { class: 'thread-note' }, `${hourFormat.format(e.t)}  ${e.text}`);
+        const label = `${agentName(t.agent)}${e.many ? `, ronda ${e.round}` : ''}`;
+        const key = `${t.id}:${e.round ?? 1}:${e.t}`;
+        const title = `${t.folio} · respuesta de ${label}`;
+        if (!e.current) return collapsible(`vieja:${key}`, { class: 'old-delivery' }, el('summary', {}, `Respuesta anterior de ${label} (${hourFormat.format(e.t)})`), el('div', { class: 'msg', dataset: { from: 'agent' } }, deliveryBlock(e.result, [], `vieja:${key}`, title)));
+        return agentBubble(t.agent, label, e.t, [
+          root && f?.failed ? el('p', { class: 'failure-note' }, `Ojo: ${f.failed} ${f.failed === 1 ? 'parte no se completó' : 'partes no se completaron'}.`) : null,
+          t.type === 'chain' ? el('div', { class: 'msg-body' }, md(cleanText(e.result))) : deliveryBlock(e.result, files, key, title),
         ]);
       }),
-      // Lo que te preguntan ahora, como un mensaje más, con las respuestas posibles para tocar.
-      abiertas.map((p) =>
-        burbujaAgente(p.agente, nombreAgente(p.agente), p.pregunta?.t, [el('div', { class: 'msg-cuerpo' }, md(textoLimpio(p.pregunta?.texto ?? ''))), opcionesPregunta(p)], { dataset: { pregunta: 'si' } }),
+      // What you are being asked now, as one more message, with the possible answers to tap.
+      open.map((p) =>
+        agentBubble(p.agent, agentName(p.agent), p.question?.t, [el('div', { class: 'msg-body' }, md(cleanText(p.question?.text ?? ''))), questionOptions(p)], { dataset: { question: 'yes' } }),
       ),
-      t.error && ['fallida', 'cancelada'].includes(t.estado)
-        ? el('section', { class: 'atencion', dataset: { tipo: 'falla' } }, el('p', { class: 'atencion-cabeza' }, el('strong', {}, t.estado === 'fallida' ? 'No se pudo terminar' : 'Cancelada')), el('p', {}, textoLimpio(t.error)), t.tipo !== 'cadena' && !t.archivada ? el('div', { class: 'acciones' }, el('button', { type: 'button', class: 'boton', onclick: () => accionTarea(t.id, 'reintentar') }, 'Reintentar')) : null)
+      t.error && ['failed', 'cancelled'].includes(t.status)
+        ? el('section', { class: 'attention', dataset: { type: 'failure' } }, el('p', { class: 'attention-head' }, el('strong', {}, t.status === 'failed' ? 'No se pudo terminar' : 'Cancelada')), el('p', {}, cleanText(t.error)), t.type !== 'chain' && !t.archived ? el('div', { class: 'actions' }, el('button', { type: 'button', class: 'button', onclick: () => taskAction(t.id, 'retry') }, 'Reintentar')) : null)
         : null,
-      abiertas.length ? null : tarjetaEstado(t, f),
+      open.length ? null : statusCard(t, f),
     ),
-    quienHizoQue(t, f),
-    compositor(t, f, abiertas),
+    whoDidWhat(t, f),
+    composer(t, f, open),
   ];
 }
 
-// Medición de una petición: la calcula el servidor con todo el árbol de encargos.
-async function cargarMedicion(t) {
-  const previa = estado.mediciones.get(t.id);
-  if (previa?.cargando) return;
-  estado.mediciones.set(t.id, { ...(previa ?? {}), cargando: true });
+// A request's metrics: the server computes them over the whole tree of assignments.
+async function loadMetrics(t) {
+  const previous = status.metrics.get(t.id);
+  if (previous?.loading) return;
+  status.metrics.set(t.id, { ...(previous ?? {}), loading: true });
   try {
-    const r = await fetch(`/api/tareas/${encodeURIComponent(t.id)}/medicion`, { credentials: 'same-origin' });
+    const r = await fetch(`/api/tasks/${encodeURIComponent(t.id)}/metrics`, { credentials: 'same-origin' });
     if (!r.ok) throw new Error();
-    estado.mediciones.set(t.id, { datos: await r.json(), terminada: t.terminada, cargada: Date.now() });
+    status.metrics.set(t.id, { data: await r.json(), finished: t.finished, loaded: Date.now() });
   } catch {
-    estado.mediciones.set(t.id, { ...(previa ?? {}), cargando: false, cargada: Date.now() });
+    status.metrics.set(t.id, { ...(previous ?? {}), loading: false, loaded: Date.now() });
   }
-  pedirRender();
+  askRender();
 }
 
-const seg = (s) => duracion((s ?? 0) * 1000);
-const miles = (n) => Number(n ?? 0).toLocaleString('es-CO');
-const modeloCorto = (m) => (m ? String(m).replace(/^claude-/, '').replace(/-\d{8}$/, '') : '—');
+const sec = (s) => duration((s ?? 0) * 1000);
+const thousands = (n) => Number(n ?? 0).toLocaleString('es-CO');
+const shortModel = (m) => (m ? String(m).replace(/^claude-/, '').replace(/-\d{8}$/, '') : '—');
 
-function vistaMedicion(t) {
-  const terminal = TERMINALES.has(t.estado);
-  const guardada = estado.mediciones.get(t.id);
-  const vieja = !guardada?.datos || guardada.terminada !== t.terminada || (!terminal && Date.now() - (guardada.cargada ?? 0) > 5000);
-  if (vieja && !t.archivada) cargarMedicion(t);
-  const m = guardada?.datos;
-  if (!m || !m.sesiones) return null;
-  const herramientas = (h) =>
+function metricsView(t) {
+  const terminal = TERMINAL.has(t.status);
+  const saved = status.metrics.get(t.id);
+  const old = !saved?.data || saved.finished !== t.finished || (!terminal && Date.now() - (saved.loaded ?? 0) > 5000);
+  if (old && !t.archived) loadMetrics(t);
+  const m = saved?.data;
+  if (!m || !m.sessions) return null;
+  const tools = (h) =>
     Object.entries(h)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 3)
       .map(([k, v]) => `${k} ${v}`)
       .join(', ') || '—';
   return [
-    el('h3', {}, el('span', {}, t.ensayo ? 'Medición del ensayo' : 'Medición'), terminal ? null : el('span', { class: 'cuenta' }, 'en curso')),
+    el('h3', {}, el('span', {}, t.rehearsal ? 'Medición del ensayo' : 'Medición'), terminal ? null : el('span', { class: 'account' }, 'en curso')),
     el(
       'dl',
-      { class: 'metricas' },
-      el('div', { title: 'Sesiones de quien coordina y de los directores que repartieron el trabajo' }, el('dt', {}, 'Repartir'), el('dd', {}, seg(m.reparto_seg))),
-      el('div', { title: 'Trabajo de los especialistas, sumado' }, el('dt', {}, 'Especialistas'), el('dd', {}, seg(m.especialistas_seg))),
-      el('div', { title: 'Sesiones que unieron las entregas' }, el('dt', {}, 'Consolidar'), el('dd', {}, seg(m.consolidacion_seg))),
-      el('div', { title: 'Lo que esperaron a que respondieras sus preguntas' }, el('dt', {}, 'Tu respuesta'), el('dd', {}, seg(m.espera_respuesta_seg))),
+      { class: 'metrics' },
+      el('div', { title: 'Sesiones de quien coordina y de los directores que repartieron el trabajo' }, el('dt', {}, 'Repartir'), el('dd', {}, sec(m.dispatch_sec))),
+      el('div', { title: 'Trabajo de los especialistas, sumado' }, el('dt', {}, 'Especialistas'), el('dd', {}, sec(m.specialists_sec))),
+      el('div', { title: 'Sesiones que unieron las entregas' }, el('dt', {}, 'Consolidar'), el('dd', {}, sec(m.consolidation_sec))),
+      el('div', { title: 'Lo que esperaron a que respondieras sus preguntas' }, el('dt', {}, 'Tu respuesta'), el('dd', {}, sec(m.answer_wait_sec))),
     ),
     el(
       'p',
-      { class: 'fila-meta medicion-volumen' },
-      `${m.encargos} ${m.encargos === 1 ? 'encargo' : 'encargos'}, ${m.sesiones} ${m.sesiones === 1 ? 'sesión' : 'sesiones'}, ${m.turnos} turnos. ${miles(m.tokens.salida)} tokens escritos y ${miles(m.tokens.entrada + m.tokens.cache_leida + m.tokens.cache_creada)} leídos. ≈ US$ ${m.costo_usd.toFixed(2)} (no se cobra con tu plan). ${m.preguntas} ${m.preguntas === 1 ? 'pregunta' : 'preguntas'}, ${m.devoluciones} ${m.devoluciones === 1 ? 'devolución' : 'devoluciones'}. Fila, arranques y traspasos: ${seg(m.otros_seg)}.`,
+      { class: 'row-meta metrics-volume' },
+      `${m.assignments} ${m.assignments === 1 ? 'encargo' : 'encargos'}, ${m.sessions} ${m.sessions === 1 ? 'sesión' : 'sesiones'}, ${m.turns} turnos. ${thousands(m.tokens.output)} tokens escritos y ${thousands(m.tokens.input + m.tokens.cache_read + m.tokens.cache_created)} leídos. ≈ US$ ${m.cost_usd.toFixed(2)} (no se cobra con tu plan). ${m.questions} ${m.questions === 1 ? 'pregunta' : 'preguntas'}, ${m.returns} ${m.returns === 1 ? 'devolución' : 'devoluciones'}. Fila, arranques y traspasos: ${sec(m.others_sec)}.`,
     ),
     el(
       'table',
-      { class: 'informe medicion-agentes' },
+      { class: 'report metrics-agents' },
       el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Agente'), el('th', { scope: 'col' }, 'Modelo'), el('th', { scope: 'col' }, 'Trabajo'), el('th', { scope: 'col' }, 'Turnos'), el('th', { scope: 'col', title: 'Tokens que escribió el modelo' }, 'Tokens'))),
       el(
         'tbody',
         {},
-        m.agentes.map((a) =>
-          el('tr', { title: `Lo que más usó: ${herramientas(a.herramientas)}` }, el('th', { scope: 'row', style: { '--color-area': colorDe(a.agente) } }, a.nombre), el('td', {}, modeloCorto(a.modelo)), el('td', {}, seg(a.trabajo_seg)), el('td', {}, String(a.turnos)), el('td', {}, miles(a.tokens_salida))),
+        m.agents.map((a) =>
+          el('tr', { title: `Lo que más usó: ${tools(a.tools)}` }, el('th', { scope: 'row', style: { '--color-area': colorOf(a.agent) } }, a.name), el('td', {}, shortModel(a.model)), el('td', {}, sec(a.work_sec)), el('td', {}, String(a.turns)), el('td', {}, thousands(a.tokens_out))),
         ),
       ),
     ),
-    t.carpeta_ensayo ? el('p', { class: 'fila-meta' }, `Entregas y medición: ${textoLimpio(t.carpeta_ensayo)}. Todos los ensayos, en espacios/ensayos/mediciones.csv.`) : null,
+    t.rehearsal_folder ? el('p', { class: 'row-meta' }, `Entregas y medición: ${cleanText(t.rehearsal_folder)}. Todos los ensayos, en workspaces/ensayos/metrics.csv.`) : null,
   ];
 }
 
-function vistaProceso(t, f) {
-  const terminal = TERMINALES.has(t.estado);
-  const raiz = esRaiz(t);
-  const deps = (t.depende_de ?? []).map((id) => estado.tareas.get(id)).filter(Boolean);
-  const fila = t.estado === 'pendiente' ? colaDe(t.agente) : [];
-  const lugar = fila.findIndex((x) => x.id === t.id);
-  const tm = tiempos(t);
+function processView(t, f) {
+  const terminal = TERMINAL.has(t.status);
+  const root = isRoot(t);
+  const deps = (t.depends_on ?? []).map((id) => status.tasks.get(id)).filter(Boolean);
+  const row = t.status === 'pending' ? queueOf(t.agent) : [];
+  const place = row.findIndex((x) => x.id === t.id);
+  const tm = times(t);
   return [
-    f?.etapa ? barraEtapas(f) : null,
+    f?.stage ? stagesBar(f) : null,
     el(
       'dl',
-      { class: 'metricas' },
-      el('div', {}, el('dt', {}, 'En fila'), el('dd', {}, t.primera_iniciada || terminal ? duracion(tm.fila) : reloj(t.creada))),
-      el('div', {}, el('dt', {}, raiz && (t.hijas ?? []).length ? 'Trabajo propio' : 'Trabajo'), el('dd', {}, t.estado === 'en_curso' ? reloj(Date.now() - tm.trabajo) : duracion(tm.trabajo))),
-      el('div', {}, el('dt', {}, 'Total'), el('dd', {}, terminal ? duracion(tm.total) : reloj(t.creada))),
+      { class: 'metrics' },
+      el('div', {}, el('dt', {}, 'En fila'), el('dd', {}, t.first_started || terminal ? duration(tm.row) : clock(t.created))),
+      el('div', {}, el('dt', {}, root && (t.children ?? []).length ? 'Trabajo propio' : 'Trabajo'), el('dd', {}, t.status === 'in_progress' ? clock(Date.now() - tm.work) : duration(tm.work))),
+      el('div', {}, el('dt', {}, 'Total'), el('dd', {}, terminal ? duration(tm.total) : clock(t.created))),
       el(
         'div',
-        { title: estado.motor !== 'claude-code' && estado.motor !== 'simulado' ? (t.credito === 'api' ? 'Se cobró a tu llave de la API, si el servicio informa el costo.' : 'Esta IA no informa el costo: cuenta contra tu plan o tu llave.') : t.credito === 'api' ? 'Se cobró a la API key de Claude Code.' : 'Lo que costaría en la API. Con tu plan de claude.ai no se cobra: cuenta contra los límites del plan.' },
-        el('dt', {}, t.credito === 'api' ? 'Costo (API)' : 'Uso del plan'),
-        el('dd', {}, typeof t.costo_usd === 'number' && t.costo_usd > 0 ? (t.credito === 'api' ? `US$ ${t.costo_usd.toFixed(2)}` : `≈ US$ ${t.costo_usd.toFixed(2)}`) : '—'),
+        { title: status.engine !== 'claude-code' && status.engine !== 'simulated' ? (t.billing === 'api' ? 'Se cobró a tu llave de la API, si el servicio informa el costo.' : 'Esta IA no informa el costo: cuenta contra tu plan o tu llave.') : t.billing === 'api' ? 'Se cobró a la API key de Claude Code.' : 'Lo que costaría en la API. Con tu plan de claude.ai no se cobra: cuenta contra los límites del plan.' },
+        el('dt', {}, t.billing === 'api' ? 'Costo (API)' : 'Uso del plan'),
+        el('dd', {}, typeof t.cost_usd === 'number' && t.cost_usd > 0 ? (t.billing === 'api' ? `US$ ${t.cost_usd.toFixed(2)}` : `≈ US$ ${t.cost_usd.toFixed(2)}`) : '—'),
       ),
     ),
-    raiz && t.tipo !== 'cadena' ? vistaMedicion(t) : null,
-    (t.hijas ?? []).length ? [el('h3', {}, t.tipo === 'cadena' ? 'Pasos' : 'Encargos'), arbolEncargos(t)] : null,
-    t.plan ? [el('h3', {}, 'Cómo lo repartió'), el('div', { class: 'entrega' }, md(textoLimpio(t.plan)))] : null,
+    root && t.type !== 'chain' ? metricsView(t) : null,
+    (t.children ?? []).length ? [el('h3', {}, t.type === 'chain' ? 'Pasos' : 'Encargos'), assignmentsTree(t)] : null,
+    t.plan ? [el('h3', {}, 'Cómo lo repartió'), el('div', { class: 'delivery' }, md(cleanText(t.plan)))] : null,
     el('h3', {}, 'Datos'),
     el(
       'dl',
-      { class: 'datos' },
-      t.tipo === 'cadena'
-        ? [el('dt', {}, 'Participan'), el('dd', {}, (t.participantes ?? []).map(nombreAgente).join(' → '))]
-        : [el('dt', {}, 'Responsable'), el('dd', {}, el('button', { type: 'button', class: 'enlace', onclick: () => seleccionarAgente(t.agente) }, `${nombreAgente(t.agente)}, ${estado.agentes.get(t.agente)?.rol ?? ''}`))],
+      { class: 'data' },
+      t.type === 'chain'
+        ? [el('dt', {}, 'Participan'), el('dd', {}, (t.participants ?? []).map(agentName).join(' → '))]
+        : [el('dt', {}, 'Responsable'), el('dd', {}, el('button', { type: 'button', class: 'link', onclick: () => selectAgent(t.agent) }, `${agentName(t.agent)}, ${status.agents.get(t.agent)?.role ?? ''}`))],
       el('dt', {}, 'Recibida'),
-      el('dd', {}, `${formatoHora.format(t.creada)}, ${hace(t.creada)}`),
-      lugar >= 0 ? [el('dt', {}, 'Fila'), el('dd', {}, estadoCorto(t))] : null,
-      t.documento ? [el('dt', {}, 'Documento'), el('dd', {}, textoLimpio(t.documento))] : null,
-      deps.length ? [el('dt', {}, 'Depende de'), el('dd', {}, deps.map((d, i) => [i ? ', ' : '', el('button', { type: 'button', class: 'enlace', onclick: () => abrirTarea(d.id) }, `${d.folio} ${d.titulo}`)]))] : null,
+      el('dd', {}, `${hourFormat.format(t.created)}, ${ago(t.created)}`),
+      place >= 0 ? [el('dt', {}, 'Fila'), el('dd', {}, shortStatus(t))] : null,
+      t.document ? [el('dt', {}, 'Documento'), el('dd', {}, cleanText(t.document))] : null,
+      deps.length ? [el('dt', {}, 'Depende de'), el('dd', {}, deps.map((d, i) => [i ? ', ' : '', el('button', { type: 'button', class: 'link', onclick: () => openTask(d.id) }, `${d.folio} ${d.title}`)]))] : null,
     ),
     el(
       'div',
-      { class: 'acciones' },
-      !terminal ? selectorPrioridad(t.prioridad, (v) => intentar(enviar(`/api/tareas/${t.id}/prioridad`, { prioridad: v }), 'Prioridad cambiada')) : null,
-      lugar > 0 ? el('button', { type: 'button', class: 'boton', onclick: () => mover(t.id, 'arriba') }, 'Subir en la fila') : null,
-      lugar >= 0 && lugar < fila.length - 1 ? el('button', { type: 'button', class: 'boton', onclick: () => mover(t.id, 'abajo') }, 'Bajar en la fila') : null,
-      t.estado === 'pendiente' && ['peticion', 'subtarea'].includes(t.tipo) ? el('button', { type: 'button', class: 'boton', onclick: () => ((estado.edicion = { id: t.id, titulo: t.titulo, instrucciones: t.instrucciones, agente: t.agente }), pedirRender()) }, 'Editar') : null,
-      !terminal ? el('button', { type: 'button', class: 'boton boton-peligro', onclick: () => accionTarea(t.id, 'cancelar') }, raiz ? 'Cancelar petición' : 'Cancelar encargo') : null,
-      ['fallida', 'cancelada'].includes(t.estado) && t.tipo !== 'cadena' && !t.archivada ? el('button', { type: 'button', class: 'boton', onclick: () => accionTarea(t.id, 'reintentar') }, 'Reintentar') : null,
-      raiz && terminal && !t.archivada && !(t.estado === 'hecha' && t.revision === 'pendiente') ? el('button', { type: 'button', class: 'boton', title: 'La saca del tablero y la guarda en el historial', onclick: () => intentar(enviar(`/api/tareas/${t.id}/archivar`), `${t.folio} archivada. Está en Actividad, Historial.`) }, 'Archivar') : null,
-      raiz && terminal
-        ? estado.confirmarEliminar === t.id
-          ? el('button', { type: 'button', class: 'boton boton-peligro', onclick: () => ((estado.confirmarEliminar = null), intentar(enviar(`/api/tareas/${t.id}/eliminar`), `${t.folio} eliminada`)) }, 'Sí, eliminar para siempre')
-          : el('button', { type: 'button', class: 'boton boton-peligro', onclick: () => ((estado.confirmarEliminar = t.id), pedirRender()) }, 'Eliminar')
+      { class: 'actions' },
+      !terminal ? prioritySelector(t.priority, (v) => attempt(send(`/api/tasks/${t.id}/priority`, { priority: v }), 'Prioridad cambiada')) : null,
+      place > 0 ? el('button', { type: 'button', class: 'button', onclick: () => move(t.id, 'up') }, 'Subir en la fila') : null,
+      place >= 0 && place < row.length - 1 ? el('button', { type: 'button', class: 'button', onclick: () => move(t.id, 'down') }, 'Bajar en la fila') : null,
+      t.status === 'pending' && ['request', 'subtask'].includes(t.type) ? el('button', { type: 'button', class: 'button', onclick: () => ((status.editing = { id: t.id, title: t.title, instructions: t.instructions, agent: t.agent }), askRender()) }, 'Editar') : null,
+      !terminal ? el('button', { type: 'button', class: 'button danger-button', onclick: () => taskAction(t.id, 'cancel') }, root ? 'Cancelar petición' : 'Cancelar encargo') : null,
+      ['failed', 'cancelled'].includes(t.status) && t.type !== 'chain' && !t.archived ? el('button', { type: 'button', class: 'button', onclick: () => taskAction(t.id, 'retry') }, 'Reintentar') : null,
+      root && terminal && !t.archived && !(t.status === 'done' && t.review === 'pending') ? el('button', { type: 'button', class: 'button', title: 'La saca del tablero y la guarda en el historial', onclick: () => attempt(send(`/api/tasks/${t.id}/archive`), `${t.folio} archivada. Está en Actividad, Historial.`) }, 'Archivar') : null,
+      root && terminal
+        ? status.confirmDelete === t.id
+          ? el('button', { type: 'button', class: 'button danger-button', onclick: () => ((status.confirmDelete = null), attempt(send(`/api/tasks/${t.id}/remove`), `${t.folio} eliminada`)) }, 'Sí, eliminar para siempre')
+          : el('button', { type: 'button', class: 'button danger-button', onclick: () => ((status.confirmDelete = t.id), askRender()) }, 'Eliminar')
         : null,
     ),
-    raiz && terminal && estado.confirmarEliminar === t.id ? el('p', { class: 'vacio' }, 'Se borra la petición con sus encargos y su registro. Los archivos que escribieron los agentes no se tocan.') : null,
-    raiz && !terminal ? el('p', { class: 'vacio' }, 'Para eliminarla, primero cancélala.') : null,
-    t.estado === 'en_curso' ? el('p', { class: 'vacio' }, 'Para editarla, primero detén al agente desde su ficha: la tarea vuelve a la fila y ahí se puede cambiar.') : null,
-    estado.edicion?.id === t.id && t.estado === 'pendiente' ? formularioEdicion(t) : null,
+    root && terminal && status.confirmDelete === t.id ? el('p', { class: 'empty' }, 'Se borra la petición con sus encargos y su registro. Los archivos que escribieron los agentes no se tocan.') : null,
+    root && !terminal ? el('p', { class: 'empty' }, 'Para eliminarla, primero cancélala.') : null,
+    t.status === 'in_progress' ? el('p', { class: 'empty' }, 'Para editarla, primero detén al agente desde su ficha: la tarea vuelve a la fila y ahí se puede cambiar.') : null,
+    status.editing?.id === t.id && t.status === 'pending' ? editingForm(t) : null,
   ];
 }
 
-function formularioEdicion(t) {
-  const e = estado.edicion;
+function editingForm(t) {
+  const e = status.editing;
   return el(
     'form',
     {
-      class: 'formulario revision',
+      class: 'form review',
       onsubmit: async (ev) => {
         ev.preventDefault();
-        if (await intentar(enviar(`/api/tareas/${t.id}/editar`, { titulo: e.titulo, instrucciones: e.instrucciones, agente: e.agente }), `${t.folio} actualizada`)) {
-          estado.edicion = null;
-          pedirRender();
+        if (await attempt(send(`/api/tasks/${t.id}/edit`, { title: e.title, instructions: e.instructions, agent: e.agent }), `${t.folio} actualizada`)) {
+          status.editing = null;
+          askRender();
         }
       },
     },
-    campo('Título', el('input', { type: 'text', maxlength: '140', value: e.titulo, oninput: (ev) => (e.titulo = ev.target.value) })),
-    campo('Instrucciones', el('textarea', { rows: '5', maxlength: '20000', oninput: (ev) => (e.instrucciones = ev.target.value) }, e.instrucciones)),
-    campo('Responsable', el('select', { onchange: (ev) => (e.agente = ev.target.value) }, agentesIa().map((a) => el('option', { value: a.id, selected: a.id === e.agente ? true : null }, `${a.nombre}, ${rolCorto(a)}`)))),
-    el('div', { class: 'acciones' }, el('button', { type: 'submit', class: 'boton-principal' }, 'Guardar cambios'), el('button', { type: 'button', class: 'boton', onclick: () => ((estado.edicion = null), pedirRender()) }, 'Descartar')),
+    field('Título', el('input', { type: 'text', maxlength: '140', value: e.title, oninput: (ev) => (e.title = ev.target.value) })),
+    field('Instrucciones', el('textarea', { rows: '5', maxlength: '20000', oninput: (ev) => (e.instructions = ev.target.value) }, e.instructions)),
+    field('Responsable', el('select', { onchange: (ev) => (e.agent = ev.target.value) }, aiAgents().map((a) => el('option', { value: a.id, selected: a.id === e.agent ? true : null }, `${a.name}, ${shortRole(a)}`)))),
+    el('div', { class: 'actions' }, el('button', { type: 'submit', class: 'primary-button' }, 'Guardar cambios'), el('button', { type: 'button', class: 'button', onclick: () => ((status.editing = null), askRender()) }, 'Descartar')),
   );
 }
 
-const RUIDO = /^(Creada\.|Sesión )/;
+const NOISE = /^(Creada\.|Sesión )/;
 
-function vistaTarea() {
-  const resumen = estado.tareas.get(estado.tareaAbierta);
-  if (!resumen) {
-    estado.tareaAbierta = null;
-    return vistaTablero();
+function taskView() {
+  const summary = status.tasks.get(status.openTask);
+  if (!summary) {
+    status.openTask = null;
+    return boardView();
   }
-  const t = estado.detalleCompleto?.id === resumen.id ? { ...estado.detalleCompleto, ...resumen, actividad: estado.detalleCompleto.actividad } : resumen;
-  const raiz = esRaiz(t);
-  const f = raiz ? fase(t) : null;
-  const padre = t.padre ? estado.tareas.get(t.padre) : null;
-  const terminal = TERMINALES.has(t.estado);
-  const vistas = [
-    ['respuesta', raiz ? 'Respuesta' : 'Resultado'],
-    ['proceso', 'Proceso'],
-    ['registro', 'Paso a paso'],
+  const t = status.fullDetail?.id === summary.id ? { ...status.fullDetail, ...summary, activity: status.fullDetail.activity } : summary;
+  const root = isRoot(t);
+  const f = root ? phase(t) : null;
+  const parent = t.parent ? status.tasks.get(t.parent) : null;
+  const terminal = TERMINAL.has(t.status);
+  const views = [
+    ['answer', root ? 'Respuesta' : 'Resultado'],
+    ['process', 'Proceso'],
+    ['log', 'Paso a paso'],
   ];
-  const pasos = (t.actividad ?? []).filter((a) => !RUIDO.test(a.texto));
+  const steps = (t.activity ?? []).filter((a) => !NOISE.test(a.text));
   return el(
     'article',
-    { class: 'detalle' },
-    el('button', { type: 'button', class: 'enlace', onclick: () => (padre ? abrirTarea(raizDe(t).id) : cerrarTarea()) }, padre ? `Volver a ${raizDe(t).folio}` : 'Volver al tablero'),
-    el('p', { class: 'sobre-titulo' }, el('span', { class: 'folio' }, t.folio), t.tipo === 'consolidacion' ? `Respuesta final de ${nombreAgente(t.agente)}` : `${NOMBRE_TIPO[t.tipo] ?? t.tipo} para ${t.tipo === 'cadena' ? (t.participantes ?? []).map(nombreAgente).join(' → ') : nombreAgente(t.agente)}`),
-    el('h2', {}, t.titulo),
+    { class: 'detail' },
+    el('button', { type: 'button', class: 'link', onclick: () => (parent ? openTask(rootOf(t).id) : closeTask()) }, parent ? `Volver a ${rootOf(t).folio}` : 'Volver al tablero'),
+    el('p', { class: 'onto-title' }, el('span', { class: 'folio' }, t.folio), t.type === 'consolidation' ? `Respuesta final de ${agentName(t.agent)}` : `${TYPE_NAME[t.type] ?? t.type} para ${t.type === 'chain' ? (t.participants ?? []).map(agentName).join(' → ') : agentName(t.agent)}`),
+    el('h2', {}, t.title),
     el(
       'p',
       { class: 'chips' },
-      el('span', { class: 'chip', dataset: f ? { fase: f.clave } : { estado: t.estado } }, f ? f.nombre : NOMBRE_ESTADO[t.estado] ?? t.estado),
-      t.prioridad !== 'normal' && !terminal ? el('span', { class: 'chip', dataset: { prioridad: t.prioridad } }, NOMBRE_PRIORIDAD[t.prioridad]) : null,
-      (t.ronda ?? 1) > 1 ? el('span', { class: 'chip' }, `Ronda ${t.ronda}`) : null,
-      t.ensayo ? el('span', { class: 'chip', dataset: { ensayo: 'si' }, title: 'Trabajan de verdad pero no producen, no publican ni cambian archivos' }, 'Ensayo') : null,
-      t.devoluciones?.length ? el('span', { class: 'chip', dataset: { fase: 'pregunta' } }, terminal ? 'Corregido tras devolución' : 'Devuelto para corregir') : null,
+      el('span', { class: 'chip', dataset: f ? { phase: f.key } : { status: t.status } }, f ? f.name : STATUS_NAME[t.status] ?? t.status),
+      t.priority !== 'normal' && !terminal ? el('span', { class: 'chip', dataset: { priority: t.priority } }, PRIORITY_NAME[t.priority]) : null,
+      (t.round ?? 1) > 1 ? el('span', { class: 'chip' }, `Ronda ${t.round}`) : null,
+      t.rehearsal ? el('span', { class: 'chip', dataset: { rehearsal: 'yes' }, title: 'Trabajan de verdad pero no producen, no publican ni cambian archivos' }, 'Ensayo') : null,
+      t.returns?.length ? el('span', { class: 'chip', dataset: { phase: 'question' } }, terminal ? 'Corregido tras devolución' : 'Devuelto para corregir') : null,
     ),
-    el('div', { class: 'subvistas', role: 'group', 'aria-label': 'Qué ver' }, vistas.map(([clave, nombre]) => el('button', { type: 'button', 'aria-pressed': String(estado.subvista === clave), onclick: () => ((estado.subvista = clave), pedirRender()) }, nombre))),
-    estado.subvista === 'proceso' ? vistaProceso(t, f) : estado.subvista === 'registro' ? (pasos.length ? registro([...pasos].reverse()) : el('p', { class: 'vacio' }, 'Todavía no hay pasos.')) : vistaRespuesta(t, f),
+    el('div', { class: 'subviews', role: 'group', 'aria-label': 'Qué ver' }, views.map(([key, name]) => el('button', { type: 'button', 'aria-pressed': String(status.subview === key), onclick: () => ((status.subview = key), askRender()) }, name))),
+    status.subview === 'process' ? processView(t, f) : status.subview === 'log' ? (steps.length ? log([...steps].reverse()) : el('p', { class: 'empty' }, 'Todavía no hay pasos.')) : answerView(t, f),
   );
 }
 
-// ------------------------------------------------------------------ agente
+// ------------------------------------------------------------------ agent
 
-function colaDe(agenteId) {
-  const rango = { urgente: 0, normal: 1, baja: 2 };
-  return [...estado.tareas.values()].filter((t) => t.agente === agenteId && t.estado === 'pendiente').sort((a, b) => rango[a.prioridad] - rango[b.prioridad] || a.orden - b.orden);
+function queueOf(agentId) {
+  const range = { urgent: 0, normal: 1, low: 2 };
+  return [...status.tasks.values()].filter((t) => t.agent === agentId && t.status === 'pending').sort((a, b) => range[a.priority] - range[b.priority] || a.order - b.order);
 }
 
-const ESTADO_AGENTE = { libre: 'Libre', trabajando: 'Trabajando', esperando: 'Esperando a su equipo', consulta: 'Esperando tu respuesta', descanso: 'En descanso por orden tuya' };
+const AGENT_STATUS = { free: 'Libre', working: 'Trabajando', waiting: 'Esperando a su equipo', query: 'Esperando tu respuesta', rest: 'En descanso por orden tuya' };
 
-function vistaAgente() {
-  const a = estado.agentes.get(estado.agenteSeleccionado);
+function agentView() {
+  const a = status.agents.get(status.selectedAgent);
   if (!a)
     return el(
       'div',
-      { class: 'grupo' },
+      { class: 'group' },
       el('h2', {}, 'Elige un agente'),
-      el('p', { class: 'vacio' }, 'Haz clic en alguien de la oficina para ver qué está haciendo, su fila de tareas y para encargarle algo directamente.'),
-      el('p', { class: 'campo-ayuda' }, `Para sumar, editar o retirar ${v('agentes')}, abre Configuración en la barra de arriba.`),
-      el('div', { class: 'acciones' }, el('button', { type: 'button', class: 'boton', onclick: () => abrirConfiguracion('equipo') }, `Configurar ${v('equipo')}`)),
+      el('p', { class: 'empty' }, 'Haz clic en alguien de la oficina para ver qué está haciendo, su fila de tareas y para encargarle algo directamente.'),
+      el('p', { class: 'field-help' }, `Para sumar, editar o retirar ${v('agents')}, abre Configuración en la barra de arriba.`),
+      el('div', { class: 'actions' }, el('button', { type: 'button', class: 'button', onclick: () => openSettings('team') }, `Configurar ${v('team')}`)),
     );
-  const area = estado.areas.get(a.area);
-  const actual = a.tarea ? estado.tareas.get(a.tarea) : null;
-  const fila = colaDe(a.id);
-  const suyas = [...estado.tareas.values()].filter((t) => t.agente === a.id && !t.archivada);
-  const dudas = suyas.filter((t) => t.estado === 'pregunta');
-  const esperando = suyas.filter((t) => t.estado === 'esperando' && t.tipo !== 'cadena');
-  const hechas = suyas.filter((t) => TERMINALES.has(t.estado)).sort((x, y) => y.terminada - x.terminada);
-  const medianoche = new Date().setHours(0, 0, 0, 0);
-  const hoy = hechas.filter((t) => t.estado === 'hecha' && t.terminada >= medianoche);
-  const trabajoHoy = suyas.filter((t) => (t.terminada ?? Date.now()) >= medianoche).reduce((s, t) => s + tiempos(t).trabajo, 0);
-  const automata = a.tipo === 'automata';
-  const programadas = automata ? [...estado.programaciones.values()].filter((p) => p.agente === a.id) : [];
-  const lugar = estado.oficina?.lugarDe(a.id);
-  const frase = a.estado === 'trabajando' ? textoDetalle(a) ?? 'Trabajando' : a.estado === 'libre' && lugar ? `Libre, ${lugar}` : ESTADO_AGENTE[a.estado] ?? a.estado;
+  const area = status.areas.get(a.area);
+  const current = a.task ? status.tasks.get(a.task) : null;
+  const row = queueOf(a.id);
+  const theirs = [...status.tasks.values()].filter((t) => t.agent === a.id && !t.archived);
+  const questions = theirs.filter((t) => t.status === 'question');
+  const waiting = theirs.filter((t) => t.status === 'waiting' && t.type !== 'chain');
+  const done = theirs.filter((t) => TERMINAL.has(t.status)).sort((x, y) => y.finished - x.finished);
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const today = done.filter((t) => t.status === 'done' && t.finished >= midnight);
+  const todayWork = theirs.filter((t) => (t.finished ?? Date.now()) >= midnight).reduce((s, t) => s + times(t).work, 0);
+  const automaton = a.type === 'automaton';
+  const scheduled = automaton ? [...status.jobs.values()].filter((p) => p.agent === a.id) : [];
+  const place = status.office?.placeOf(a.id);
+  const phrase = a.status === 'working' ? detailText(a) ?? 'Trabajando' : a.status === 'free' && place ? `Libre, ${place}` : AGENT_STATUS[a.status] ?? a.status;
 
   return el(
     'article',
-    { class: 'detalle' },
-    el('div', { class: 'ficha-cabeza' }, el('div', { class: 'avatar', style: { '--color-area': area?.color ?? '#888' }, 'aria-hidden': 'true' }, a.nombre.slice(0, 1)), el('div', {}, el('h2', {}, a.nombre), el('p', {}, `${a.rol}, ${area?.nombre ?? a.area}`))),
-    el('p', {}, el('span', { class: 'chip', dataset: { estado: a.estado } }, frase, ', ', reloj(a.desde))),
-    !automata
+    { class: 'detail' },
+    el('div', { class: 'profile-head' }, el('div', { class: 'avatar', style: { '--color-area': area?.color ?? '#888' }, 'aria-hidden': 'true' }, a.name.slice(0, 1)), el('div', {}, el('h2', {}, a.name), el('p', {}, `${a.role}, ${area?.name ?? a.area}`))),
+    el('p', {}, el('span', { class: 'chip', dataset: { status: a.status } }, phrase, ', ', clock(a.since))),
+    !automaton
       ? el(
           'dl',
-          { class: 'metricas' },
-          el('div', {}, el('dt', {}, 'En fila'), el('dd', {}, String(fila.length))),
-          el('div', {}, el('dt', {}, 'Terminadas hoy'), el('dd', {}, String(hoy.length))),
-          el('div', {}, el('dt', {}, 'Trabajo hoy'), el('dd', {}, duracion(trabajoHoy))),
-          el('div', {}, el('dt', {}, 'Promedio'), el('dd', {}, hoy.length ? duracion(hoy.reduce((s, t) => s + (t.trabajo_ms ?? 0), 0) / hoy.length) : '—')),
+          { class: 'metrics' },
+          el('div', {}, el('dt', {}, 'En fila'), el('dd', {}, String(row.length))),
+          el('div', {}, el('dt', {}, 'Terminadas hoy'), el('dd', {}, String(today.length))),
+          el('div', {}, el('dt', {}, 'Trabajo hoy'), el('dd', {}, duration(todayWork))),
+          el('div', {}, el('dt', {}, 'Promedio'), el('dd', {}, today.length ? duration(today.reduce((s, t) => s + (t.work_ms ?? 0), 0) / today.length) : '—')),
         )
       : null,
     el(
       'div',
-      { class: 'acciones' },
-      enPausa(a.id)
-        ? el('button', { type: 'button', class: 'boton', onclick: () => (estado.pausas.oficina ? ordenar('reanudar') : estado.pausas.areas.includes(a.area) ? ordenar('reanudar', 'area', a.area) : ordenar('reanudar', 'agente', a.id)) }, estado.pausas.oficina ? 'Reanudar la oficina' : estado.pausas.areas.includes(a.area) ? `Reanudar ${area?.nombre}` : `Reanudar a ${a.nombre}`)
-        : el('button', { type: 'button', class: 'boton', onclick: () => ordenar('descansar', 'agente', a.id) }, 'Mandar a descansar'),
-      a.estado === 'trabajando' && !automata ? el('button', { type: 'button', class: 'boton boton-peligro', onclick: () => ordenar('detener', 'agente', a.id) }, 'Detener lo que hace') : null,
-      el('button', { type: 'button', class: 'boton', onclick: () => abrirEditor(a.id) }, 'Editar ficha'),
+      { class: 'actions' },
+      isOnBreak(a.id)
+        ? el('button', { type: 'button', class: 'button', onclick: () => (status.pauses.office ? sendOrder('resume') : status.pauses.areas.includes(a.area) ? sendOrder('resume', 'area', a.area) : sendOrder('resume', 'agent', a.id)) }, status.pauses.office ? 'Reanudar la oficina' : status.pauses.areas.includes(a.area) ? `Reanudar ${area?.name}` : `Reanudar a ${a.name}`)
+        : el('button', { type: 'button', class: 'button', onclick: () => sendOrder('rest', 'agent', a.id) }, 'Mandar a descansar'),
+      a.status === 'working' && !automaton ? el('button', { type: 'button', class: 'button danger-button', onclick: () => sendOrder('stop', 'agent', a.id) }, 'Detener lo que hace') : null,
+      el('button', { type: 'button', class: 'button', onclick: () => openEditor(a.id) }, 'Editar ficha'),
     ),
-    actual ? [el('h3', {}, 'Ahora'), el('ul', { class: 'lista' }, filaTarea(actual))] : null,
-    dudas.length ? [el('h3', {}, 'Espera tu respuesta'), el('ul', { class: 'lista' }, dudas.map(tarjetaPregunta))] : null,
-    esperando.length ? [el('h3', {}, 'Repartió y espera a su equipo'), el('ul', { class: 'lista' }, esperando.map((t) => filaTarea(t)))] : null,
-    automata
-      ? [el('h3', {}, 'Tareas programadas que hace'), programadas.length ? el('ul', { class: 'lista' }, programadas.map((p) => filaProgramacionCorta(p))) : el('p', { class: 'vacio' }, 'Ninguna todavía. Créalas en la pestaña Agenda.')]
+    current ? [el('h3', {}, 'Ahora'), el('ul', { class: 'list' }, taskRow(current))] : null,
+    questions.length ? [el('h3', {}, 'Espera tu respuesta'), el('ul', { class: 'list' }, questions.map(questionCard))] : null,
+    waiting.length ? [el('h3', {}, 'Repartió y espera a su equipo'), el('ul', { class: 'list' }, waiting.map((t) => taskRow(t)))] : null,
+    automaton
+      ? [el('h3', {}, 'Tareas programadas que hace'), scheduled.length ? el('ul', { class: 'list' }, scheduled.map((p) => shortJobRow(p))) : el('p', { class: 'empty' }, 'Ninguna todavía. Créalas en la pestaña Agenda.')]
       : [
           el('h3', {}, 'Su fila'),
-          fila.length
+          row.length
             ? el(
                 'ol',
-                { class: 'lista' },
-                fila.map((t, i) =>
-                  filaTarea(t, {
-                    acciones: el(
+                { class: 'list' },
+                row.map((t, i) =>
+                  taskRow(t, {
+                    actions: el(
                       'span',
-                      { class: 'mini-acciones' },
-                      el('button', { type: 'button', class: 'mini', 'aria-label': `Subir «${t.titulo}»`, title: 'Subir', disabled: i === 0 ? true : null, onclick: () => mover(t.id, 'arriba') }, '↑'),
-                      el('button', { type: 'button', class: 'mini', 'aria-label': `Bajar «${t.titulo}»`, title: 'Bajar', disabled: i === fila.length - 1 ? true : null, onclick: () => mover(t.id, 'abajo') }, '↓'),
+                      { class: 'mini-actions' },
+                      el('button', { type: 'button', class: 'mini', 'aria-label': `Subir «${t.title}»`, title: 'Subir', disabled: i === 0 ? true : null, onclick: () => move(t.id, 'up') }, '↑'),
+                      el('button', { type: 'button', class: 'mini', 'aria-label': `Bajar «${t.title}»`, title: 'Bajar', disabled: i === row.length - 1 ? true : null, onclick: () => move(t.id, 'down') }, '↓'),
                     ),
                   }),
                 ),
               )
-            : el('p', { class: 'vacio' }, 'No tiene nada esperando.'),
-          el('div', { class: 'acciones' }, el('button', { type: 'button', class: 'boton', onclick: () => encargarA(a.id) }, `Encargarle algo a ${a.nombre}`)),
+            : el('p', { class: 'empty' }, 'No tiene nada esperando.'),
+          el('div', { class: 'actions' }, el('button', { type: 'button', class: 'button', onclick: () => assignTo(a.id) }, `Encargarle algo a ${a.name}`)),
           el('h3', {}, 'Lo último que cerró'),
-          hechas.length ? el('ul', { class: 'lista' }, hechas.slice(0, 8).map((t) => filaTarea(t))) : el('p', { class: 'vacio' }, 'Todavía nada.'),
+          done.length ? el('ul', { class: 'list' }, done.slice(0, 8).map((t) => taskRow(t))) : el('p', { class: 'empty' }, 'Todavía nada.'),
         ],
     el('h3', {}, 'Ficha'),
-    a.descripcion ? el('p', { class: 'sutil' }, a.descripcion) : null,
-    el('dl', { class: 'datos' }, automata ? [el('dt', {}, 'Tipo'), el('dd', {}, 'Autómata, no usa IA')] : null, a.skill ? [el('dt', {}, 'Skill'), el('dd', {}, a.skill, a.skill_instalada === false ? el('span', { class: 'nota-falla' }, ' No está instalada en este equipo: trabaja solo con su rol e instrucciones.') : null)] : null, !automata ? [el('dt', {}, 'Modelo'), el('dd', {}, a.modelo ? a.modelo.charAt(0).toUpperCase() + a.modelo.slice(1) : `El predeterminado de ${estado.motorNombre ?? 'Claude Code'}`)] : null, a.solo_lectura ? [el('dt', {}, 'Permisos'), el('dd', {}, 'Solo lectura: no cambia archivos')] : null, a.carpetas_extra?.length ? [el('dt', {}, 'También lee'), el('dd', {}, a.carpetas_extra.join(', '))] : null, a.coordinador ? [el('dt', {}, 'Reparte a'), el('dd', {}, a.delega_a.map(nombreAgente).join(', '))] : null, !automata ? [el('dt', {}, 'Carpeta'), el('dd', {}, a.carpeta)] : null),
+    a.description ? el('p', { class: 'subtle' }, a.description) : null,
+    el('dl', { class: 'data' }, automaton ? [el('dt', {}, 'Tipo'), el('dd', {}, 'Autómata, no usa IA')] : null, a.skill ? [el('dt', {}, 'Skill'), el('dd', {}, a.skill, a.skill_installed === false ? el('span', { class: 'failure-note' }, ' No está instalada en este equipo: trabaja solo con su rol e instrucciones.') : null)] : null, !automaton ? [el('dt', {}, 'Modelo'), el('dd', {}, a.model ? a.model.charAt(0).toUpperCase() + a.model.slice(1) : `El predeterminado de ${status.engineName ?? 'Claude Code'}`)] : null, a.read_only ? [el('dt', {}, 'Permisos'), el('dd', {}, 'Solo lectura: no cambia archivos')] : null, a.extra_folders?.length ? [el('dt', {}, 'También lee'), el('dd', {}, a.extra_folders.join(', '))] : null, a.coordinator ? [el('dt', {}, 'Reparte a'), el('dd', {}, a.delegates_to.map(agentName).join(', '))] : null, !automaton ? [el('dt', {}, 'Carpeta'), el('dd', {}, a.folder)] : null),
   );
 }
 
-// ------------------------------------------------------------------ recorrido de bienvenida
-// La primera vez (y cuando tocas «?»): cinco pasos que señalan cada parte de la pantalla.
+// ------------------------------------------------------------------ welcome tour
+// The first time (and when you press «?»): five steps that point at each part of the screen.
 
-const PASOS_RECORRIDO = [
-  { donde: '#lienzo', titulo: () => `Esta es tu ${v('oficina')}`, texto: () => `Cada persona es un ${v('agente')}. Quien trabaja muestra una tarjeta con lo que hace; quien está libre, solo su nombre. Haz clic en alguien para ver su ficha.${estado.motor === 'simulado' ? ' Ahora están en modo simulado: practican sin usar IA.' : ''}` },
-  { donde: '#peticion', titulo: 'Pídele algo', texto: () => `Escribe lo que necesitas y pulsa Enter. ${nombreAgente(estado.coordinador)} lo reparte con los menos pasos posibles. Puedes adjuntar imágenes o carpetas, y con «Ensayo» lo prueban sin cambiar nada.` },
-  { donde: '#pestana-tablero', titulo: 'Sigue el trabajo', texto: () => 'En el Tablero ves todo lo que pediste: quién lo tiene, en qué paso va y si alguien te pregunta algo. Lo que necesita tu respuesta queda arriba.' },
-  { donde: '#panel', titulo: 'La respuesta llega aquí', texto: () => 'Cuando terminan, te responden ahí mismo, como en una conversación. Apruebas o pides cambios en el mismo lugar.' },
-  { donde: '#configuracion', titulo: 'Configuración', texto: () => `Aquí cambias el nombre ${v('de_la_oficina')}, el tema y ${v('equipo')}: sumas, editas o retiras ${v('agentes')} con su rol, permisos, carpetas y cómo se ven. Los cambios se aplican al momento.` },
+const TOUR_STEPS = [
+  { where: '#canvas', title: () => `Esta es tu ${v('office')}`, text: () => `Cada persona es un ${v('agent')}. Quien trabaja muestra una tarjeta con lo que hace; quien está libre, solo su nombre. Haz clic en alguien para ver su ficha.${status.engine === 'simulated' ? ' Ahora están en modo simulado: practican sin usar IA.' : ''}` },
+  { where: '#request', title: 'Pídele algo', text: () => `Escribe lo que necesitas y pulsa Enter. ${agentName(status.coordinator)} lo reparte con los menos pasos posibles. Puedes adjuntar imágenes o carpetas, y con «Ensayo» lo prueban sin cambiar nada.` },
+  { where: '#tab-board', title: 'Sigue el trabajo', text: () => 'En el Tablero ves todo lo que pediste: quién lo tiene, en qué paso va y si alguien te pregunta algo. Lo que necesita tu respuesta queda arriba.' },
+  { where: '#panel', title: 'La respuesta llega aquí', text: () => 'Cuando terminan, te responden ahí mismo, como en una conversación. Apruebas o pides cambios en el mismo lugar.' },
+  { where: '#settings', title: 'Configuración', text: () => `Aquí cambias el nombre ${v('of_the_office')}, el tema y ${v('team')}: sumas, editas o retiras ${v('agents')} con su rol, permisos, carpetas y cómo se ven. Los cambios se aplican al momento.` },
 ];
-const recorrido = { paso: null };
+const tour = { step: null };
 
-function abrirRecorrido() {
-  recorrido.paso = 0;
-  recorrido.foco = document.activeElement;
-  dibujarRecorrido();
+function openTour() {
+  tour.step = 0;
+  tour.focus = document.activeElement;
+  drawTour();
 }
-function cerrarRecorrido() {
-  recorrido.paso = null;
+function closeTour() {
+  tour.step = null;
   try {
-    localStorage.setItem('aw-recorrido', 'visto');
+    localStorage.setItem('aw-tour', 'seen');
   } catch {}
-  $('#recorrido')?.remove();
-  recorrido.foco?.focus?.();
+  $('#tour')?.remove();
+  tour.focus?.focus?.();
 }
-function dibujarRecorrido() {
-  let capa = $('#recorrido');
-  if (recorrido.paso === null) return capa?.remove();
-  const paso = PASOS_RECORRIDO[recorrido.paso];
-  const ultimo = recorrido.paso === PASOS_RECORRIDO.length - 1;
-  const objetivo = $(paso.donde);
-  const r = objetivo?.getBoundingClientRect();
-  if (!capa) {
-    capa = el('div', { id: 'recorrido', class: 'recorrido' });
-    capa.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') cerrarRecorrido();
-      if (e.key === 'ArrowRight') siguientePaso(1);
-      if (e.key === 'ArrowLeft') siguientePaso(-1);
+function drawTour() {
+  let layer = $('#tour');
+  if (tour.step === null) return layer?.remove();
+  const step = TOUR_STEPS[tour.step];
+  const last = tour.step === TOUR_STEPS.length - 1;
+  const target = $(step.where);
+  const r = target?.getBoundingClientRect();
+  if (!layer) {
+    layer = el('div', { id: 'tour', class: 'tour' });
+    layer.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeTour();
+      if (e.key === 'ArrowRight') nextStep(1);
+      if (e.key === 'ArrowLeft') nextStep(-1);
     });
-    document.body.append(capa);
+    document.body.append(layer);
   }
-  const margen = 6;
-  const foco = r ? { left: r.left - margen, top: r.top - margen, width: r.width + 2 * margen, height: r.height + 2 * margen } : null;
-  // La tarjeta va al lado con más espacio del elemento señalado.
-  const ancho = 340;
-  let pos = { left: (innerWidth - ancho) / 2, top: innerHeight / 2 - 100 };
-  if (foco) {
-    const espacios = { abajo: innerHeight - (foco.top + foco.height), arriba: foco.top, izquierda: foco.left, derecha: innerWidth - (foco.left + foco.width) };
-    const cabe = { abajo: 260, arriba: 260, derecha: ancho + 28, izquierda: ancho + 28 };
-    const lado = ['abajo', 'arriba', 'derecha', 'izquierda'].find((l) => espacios[l] >= cabe[l]) ?? Object.entries(espacios).sort((a, b) => b[1] - a[1])[0][0];
-    if (lado === 'abajo') pos = { left: foco.left + foco.width / 2 - ancho / 2, top: foco.top + foco.height + 14 };
-    else if (lado === 'arriba') pos = { left: foco.left + foco.width / 2 - ancho / 2, bottom: innerHeight - foco.top + 14 };
-    else if (lado === 'izquierda') pos = { left: foco.left - ancho - 14, top: foco.top + 24 };
-    else pos = { left: foco.left + foco.width + 14, top: foco.top + 24 };
-    if (foco.width > innerWidth * 0.5 && foco.height > innerHeight * 0.5) pos = { left: foco.left + 32, top: foco.top + 80 };
-    pos.left = Math.max(12, Math.min(innerWidth - ancho - 12, pos.left));
+  const margin = 6;
+  const focus = r ? { left: r.left - margin, top: r.top - margin, width: r.width + 2 * margin, height: r.height + 2 * margin } : null;
+  // The card goes on the side of the highlighted element with the most room.
+  const width = 340;
+  let pos = { left: (innerWidth - width) / 2, top: innerHeight / 2 - 100 };
+  if (focus) {
+    const workspaces = { down: innerHeight - (focus.top + focus.height), up: focus.top, left: focus.left, right: innerWidth - (focus.left + focus.width) };
+    const fits = { down: 260, up: 260, right: width + 28, left: width + 28 };
+    const side = ['down', 'up', 'right', 'left'].find((l) => workspaces[l] >= fits[l]) ?? Object.entries(workspaces).sort((a, b) => b[1] - a[1])[0][0];
+    if (side === 'down') pos = { left: focus.left + focus.width / 2 - width / 2, top: focus.top + focus.height + 14 };
+    else if (side === 'up') pos = { left: focus.left + focus.width / 2 - width / 2, bottom: innerHeight - focus.top + 14 };
+    else if (side === 'left') pos = { left: focus.left - width - 14, top: focus.top + 24 };
+    else pos = { left: focus.left + focus.width + 14, top: focus.top + 24 };
+    if (focus.width > innerWidth * 0.5 && focus.height > innerHeight * 0.5) pos = { left: focus.left + 32, top: focus.top + 80 };
+    pos.left = Math.max(12, Math.min(innerWidth - width - 12, pos.left));
     if (pos.top !== undefined) pos.top = Math.max(12, Math.min(innerHeight - 260, pos.top));
   }
-  capa.replaceChildren(
-    foco ? el('div', { class: 'recorrido-foco', style: { left: `${foco.left}px`, top: `${foco.top}px`, width: `${foco.width}px`, height: `${foco.height}px` } }) : el('div', { class: 'recorrido-velo' }),
+  layer.replaceChildren(
+    focus ? el('div', { class: 'tour-focus', style: { left: `${focus.left}px`, top: `${focus.top}px`, width: `${focus.width}px`, height: `${focus.height}px` } }) : el('div', { class: 'tour-veil' }),
     el(
       'div',
-      { class: 'recorrido-tarjeta', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'recorrido-titulo', style: { left: `${pos.left}px`, ...(pos.bottom !== undefined ? { bottom: `${pos.bottom}px` } : { top: `${pos.top}px` }), width: `${ancho}px` } },
-      el('p', { class: 'recorrido-paso' }, `${recorrido.paso + 1} de ${PASOS_RECORRIDO.length}`),
-      el('h2', { id: 'recorrido-titulo' }, typeof paso.titulo === 'function' ? paso.titulo() : paso.titulo),
-      el('p', {}, paso.texto()),
+      { class: 'tour-card', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'tour-title', style: { left: `${pos.left}px`, ...(pos.bottom !== undefined ? { bottom: `${pos.bottom}px` } : { top: `${pos.top}px` }), width: `${width}px` } },
+      el('p', { class: 'tour-step' }, `${tour.step + 1} de ${TOUR_STEPS.length}`),
+      el('h2', { id: 'tour-title' }, typeof step.title === 'function' ? step.title() : step.title),
+      el('p', {}, step.text()),
       el(
         'div',
-        { class: 'acciones' },
-        el('button', { type: 'button', class: 'boton', onclick: cerrarRecorrido }, ultimo ? 'Cerrar' : 'Saltar'),
-        recorrido.paso > 0 ? el('button', { type: 'button', class: 'boton', onclick: () => siguientePaso(-1) }, 'Atrás') : null,
-        el('button', { type: 'button', class: 'boton-principal', id: 'recorrido-siguiente', onclick: () => (ultimo ? cerrarRecorrido() : siguientePaso(1)) }, ultimo ? 'Empezar' : 'Siguiente'),
+        { class: 'actions' },
+        el('button', { type: 'button', class: 'button', onclick: closeTour }, last ? 'Cerrar' : 'Saltar'),
+        tour.step > 0 ? el('button', { type: 'button', class: 'button', onclick: () => nextStep(-1) }, 'Atrás') : null,
+        el('button', { type: 'button', class: 'primary-button', id: 'tour-next', onclick: () => (last ? closeTour() : nextStep(1)) }, last ? 'Empezar' : 'Siguiente'),
       ),
     ),
   );
-  $('#recorrido-siguiente')?.focus();
+  $('#tour-next')?.focus();
 }
-function siguientePaso(delta) {
-  const n = recorrido.paso + delta;
+function nextStep(delta) {
+  const n = tour.step + delta;
   if (n < 0) return;
-  if (n >= PASOS_RECORRIDO.length) return cerrarRecorrido();
-  recorrido.paso = n;
-  dibujarRecorrido();
+  if (n >= TOUR_STEPS.length) return closeTour();
+  tour.step = n;
+  drawTour();
 }
-window.addEventListener('resize', () => recorrido.paso !== null && dibujarRecorrido());
-function recorridoVisto() {
+window.addEventListener('resize', () => tour.step !== null && drawTour());
+function seenTour() {
   try {
-    return localStorage.getItem('aw-recorrido') === 'visto';
+    return localStorage.getItem('aw-tour') === 'seen';
   } catch {
     return true;
   }
 }
 
-// ------------------------------------------------------------------ configuración
-// Todo lo que se personaliza vive aquí, fuera de los agentes: los datos de la
-// oficina, el tema y el equipo. Se abre desde la barra de arriba, junto a
-// Oficina/Texto, y ocupa el panel mientras está abierta. Se guarda en
-// equipo/equipo.json y la oficina lo aplica en vivo (las sesiones que ya corren
-// siguen como empezaron). Mientras editas la apariencia de alguien o eliges un
-// tema, la oficina cambia al momento; si cierras sin guardar, vuelve a como estaba.
+// ------------------------------------------------------------------ settings
+// Everything that is customized lives here, apart from the agents: the
+// office's details, the theme and the team. It opens from the top bar, next to
+// Oficina/Texto, and takes the panel while it is open. It is saved in
+// team/team.json and the office applies it live (sessions already running
+// go on as they started). While you edit someone's appearance or choose a
+// theme, the office changes at once; if you close without saving, it goes back to how it was.
 
-const SECCIONES_CONFIG = [
-  ['oficina', () => mayuscula(v('oficina'))],
-  ['tema', () => 'Tema'],
-  ['equipo', () => mayuscula(v('equipo'))],
+const SECTIONS_CONFIG = [
+  ['office', () => uppercase(v('office'))],
+  ['theme', () => 'Tema'],
+  ['team', () => uppercase(v('team'))],
 ];
-const mayuscula = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+const uppercase = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
-async function cargarVistaEquipo() {
-  const r = await fetch('/api/equipo', { credentials: 'same-origin' });
-  const vista = await r.json().catch(() => ({}));
+async function loadTeamView() {
+  const r = await fetch('/api/team', { credentials: 'same-origin' });
+  const view = await r.json().catch(() => ({}));
   if (r.status === 404) {
-    pedirReinicio('El servidor que está corriendo es anterior a la configuración.');
+    askRestart('El servidor que está corriendo es anterior a la configuración.');
     throw new Error('Reinicia la oficina para usar la configuración.');
   }
-  if (!r.ok) throw new Error(vista.error ?? `Error ${r.status}`);
-  return vista;
+  if (!r.ok) throw new Error(view.error ?? `Error ${r.status}`);
+  return view;
 }
 
-function editorDeAgente(vista, id) {
-  let datos;
+function editorOfAgent(view, id) {
+  let data;
   if (id) {
-    const a = vista.agentes.find((x) => x.id === id);
+    const a = view.agents.find((x) => x.id === id);
     if (!a) throw new Error('Ese agente no está en el archivo del equipo.');
-    datos = structuredClone(a);
+    data = structuredClone(a);
   } else {
-    const area = vista.areas.find((x) => x.tipo === 'departamento') ?? vista.areas[0];
-    datos = { nombre: '', rol: '', area: area?.id, descripcion: '', instrucciones: '', modelo: '', plantilla: 'escritura', carpetas_extra: [], apariencia: {}, encargan: vista.coordinadores.filter((c) => !c.todos).map((c) => c.id) };
+    const area = view.areas.find((x) => x.type === 'department') ?? view.areas[0];
+    data = { name: '', role: '', area: area?.id, description: '', instructions: '', model: '', template: 'write', extra_folders: [], appearance: {}, assigners: view.coordinators.filter((c) => !c.all).map((c) => c.id) };
   }
-  return { id, vista, datos, cargando: false, guardando: false, confirmarRetiro: false };
+  return { id, view, data, loading: false, saving: false, confirmRemoval: false };
 }
 
-/** Abre la configuración en una sección. En «equipo», `agenteId` abre su ficha (null: sumar uno nuevo). */
-async function abrirConfiguracion(seccion = 'oficina', agenteId = undefined) {
-  if (estado.config && !estado.config.cargando) {
-    irASeccion(seccion, agenteId);
+/** Opens the settings in a section. In «team», `agentId` opens their profile (null: add a new one). */
+async function openSettings(section = 'office', agentId = undefined) {
+  if (status.config && !status.config.loading) {
+    goToSection(section, agentId);
     return;
   }
-  estado.config = { seccion, cargando: true };
-  pedirRender(true);
+  status.config = { section, loading: true };
+  askRender(true);
   try {
-    const vista = await cargarVistaEquipo();
-    estado.config = { seccion, vista, cargando: false, probando: null, guardandoTema: false, miniaturas: new Map() };
-    prepararSeccion(seccion, agenteId);
+    const view = await loadTeamView();
+    status.config = { section, view, loading: false, previewing: null, themeSaving: false, thumbnails: new Map() };
+    prepareSection(section, agentId);
   } catch (e) {
-    avisar(e.message, 'error');
-    estado.config = null;
-    estado.editor = null;
+    notify(e.message, 'error');
+    status.config = null;
+    status.editor = null;
   }
-  pedirRender(true);
+  askRender(true);
 }
 
-function prepararSeccion(seccion, agenteId) {
-  const cf = estado.config;
-  cf.seccion = seccion;
-  if (seccion === 'oficina') estado.editor = { id: 'oficina', vista: cf.vista, datos: { ...cf.vista.oficina, ejemplos: [...(cf.vista.oficina.ejemplos ?? []), '', '', ''].slice(0, 3) }, guardando: false };
-  else if (seccion === 'equipo' && agenteId !== undefined) estado.editor = editorDeAgente(cf.vista, agenteId);
-  else estado.editor = null;
+function prepareSection(section, agentId) {
+  const cf = status.config;
+  cf.section = section;
+  if (section === 'office') status.editor = { id: 'office', view: cf.view, data: { ...cf.view.office, examples: [...(cf.view.office.examples ?? []), '', '', ''].slice(0, 3) }, saving: false };
+  else if (section === 'team' && agentId !== undefined) status.editor = editorOfAgent(cf.view, agentId);
+  else status.editor = null;
 }
 
-/** Quita lo que se estaba probando en la ficha abierta (apariencia, selector de carpetas). */
-function dejarFicha() {
-  const ed = estado.editor;
-  if (ed?.id && ed.id !== 'oficina') estado.oficina?.probarApariencia(ed.id, null);
-  if (selector.clave === 'editor') cerrarSelector();
-  estado.editor = null;
+/** Removes what was being previewed in the open profile (appearance, folder picker). */
+function leaveProfile() {
+  const ed = status.editor;
+  if (ed?.id && ed.id !== 'office') status.office?.previewAppearance(ed.id, null);
+  if (selector.key === 'editor') closeSelector();
+  status.editor = null;
 }
 
-function irASeccion(seccion, agenteId) {
-  if (!estado.config?.vista) return;
-  dejarFicha();
+function goToSection(section, agentId) {
+  if (!status.config?.view) return;
+  leaveProfile();
   try {
-    prepararSeccion(seccion, agenteId);
+    prepareSection(section, agentId);
   } catch (e) {
-    avisar(e.message, 'error');
-    estado.editor = null;
+    notify(e.message, 'error');
+    status.editor = null;
   }
-  pedirRender(true);
-  requestAnimationFrame(() => $('#vista-config')?.scrollIntoView({ block: 'start' }));
+  askRender(true);
+  requestAnimationFrame(() => $('#view-config')?.scrollIntoView({ block: 'start' }));
 }
 
-function cerrarConfiguracion() {
-  if (!estado.config) return;
-  dejarFicha();
-  if (estado.config.probando) {
-    estado.oficina?.probarTema(null);
-    aplicarVocabulario(estado.tema);
-    ponerModo(estado.modo ?? 'peticion');
+function closeSettings() {
+  if (!status.config) return;
+  leaveProfile();
+  if (status.config.previewing) {
+    status.office?.previewTheme(null);
+    applyVocabulary(status.theme);
+    setMode(status.mode ?? 'request');
   }
-  estado.config = null;
-  pedirRender(true);
-  requestAnimationFrame(() => $('#configuracion')?.focus());
+  status.config = null;
+  askRender(true);
+  requestAnimationFrame(() => $('#settings')?.focus());
 }
 
-/** Vuelve a leer el equipo después de guardar y deja la sección indicada. */
-async function refrescarConfig(seccion) {
-  const cf = estado.config;
+/** Reads the team again after saving and leaves the given section. */
+async function refreshConfig(section) {
+  const cf = status.config;
   if (!cf) return;
   try {
-    cf.vista = await cargarVistaEquipo();
-    cf.miniaturas.clear();
+    cf.view = await loadTeamView();
+    cf.thumbnails.clear();
   } catch (e) {
-    avisar(e.message, 'error');
+    notify(e.message, 'error');
   }
-  estado.editor = null;
-  prepararSeccion(seccion);
-  pedirRender(true);
+  status.editor = null;
+  prepareSection(section);
+  askRender(true);
 }
 
-// Atajos de antes: abrir una ficha (o los ajustes) lleva a la configuración.
-function abrirEditor(id) {
-  return id === 'oficina' ? abrirConfiguracion('oficina') : abrirConfiguracion('equipo', id);
+// Old shortcuts: opening a profile (or the settings) leads to the settings.
+function openEditor(id) {
+  return id === 'office' ? openSettings('office') : openSettings('team', id);
 }
 
-/** Cancelar en una ficha vuelve a la lista del equipo; en los datos de la oficina, cierra. */
-function cerrarEditor() {
-  if (!estado.config) {
-    dejarFicha();
-    pedirRender(true);
+/** Cancel in a profile goes back to the team list; in the office details, it closes. */
+function closeEditor() {
+  if (!status.config) {
+    leaveProfile();
+    askRender(true);
     return;
   }
-  if (estado.editor?.id === 'oficina') cerrarConfiguracion();
-  else irASeccion('equipo');
+  if (status.editor?.id === 'office') closeSettings();
+  else goToSection('team');
 }
 
-async function guardarEditor() {
-  const ed = estado.editor;
-  if (!ed || ed.guardando) return;
-  ed.guardando = true;
-  pedirRender(true);
-  const d = ed.datos;
-  const ruta = ed.id === 'oficina' ? '/api/equipo/oficina' : '/api/equipo/agentes';
-  const cuerpo =
-    ed.id === 'oficina'
-      ? { nombre: d.nombre, empresa: d.empresa, persona: d.persona, ejemplos: d.ejemplos, tema: estado.config?.vista.oficina.tema ?? d.tema, tope_usd: d.tope_usd, tope_tokens: d.tope_tokens }
-      : { id: ed.id, nombre: d.nombre, rol: d.rol, area: d.area, descripcion: d.descripcion, instrucciones: d.instrucciones, modelo: d.modelo, plantilla: d.plantilla, carpetas_extra: d.carpetas_extra, apariencia: d.apariencia, encargan: ed.id ? undefined : d.encargan };
-  const r = await intentar(enviar(ruta, cuerpo), ed.id === 'oficina' ? 'Datos guardados.' : ed.id ? `Ficha de ${d.nombre} guardada.` : `${d.nombre} se sumó ${v('a_la_oficina')}.`);
+async function saveEditor() {
+  const ed = status.editor;
+  if (!ed || ed.saving) return;
+  ed.saving = true;
+  askRender(true);
+  const d = ed.data;
+  const filePath = ed.id === 'office' ? '/api/team/office' : '/api/team/agents';
+  const body =
+    ed.id === 'office'
+      ? { name: d.name, company: d.company, person: d.person, examples: d.examples, theme: status.config?.view.office.theme ?? d.theme, cap_usd: d.cap_usd, cap_tokens: d.cap_tokens }
+      : { id: ed.id, name: d.name, role: d.role, area: d.area, description: d.description, instructions: d.instructions, model: d.model, template: d.template, extra_folders: d.extra_folders, appearance: d.appearance, assigners: ed.id ? undefined : d.assigners };
+  const r = await attempt(send(filePath, body), ed.id === 'office' ? 'Datos guardados.' : ed.id ? `Ficha de ${d.name} guardada.` : `${d.name} se sumó ${v('to_the_office')}.`);
   if (!r) {
-    ed.guardando = false;
-    pedirRender(true);
+    ed.saving = false;
+    askRender(true);
     return;
   }
-  if (ed.id !== 'oficina') estado.agenteSeleccionado = r.id;
-  await refrescarConfig(ed.id === 'oficina' ? 'oficina' : 'equipo');
+  if (ed.id !== 'office') status.selectedAgent = r.id;
+  await refreshConfig(ed.id === 'office' ? 'office' : 'team');
 }
 
-async function retirarDesdeEditor() {
-  const ed = estado.editor;
-  if (!ed?.id || ed.id === 'oficina') return;
-  if (!ed.confirmarRetiro) {
-    ed.confirmarRetiro = true;
-    pedirRender(true);
+async function retireFromEditor() {
+  const ed = status.editor;
+  if (!ed?.id || ed.id === 'office') return;
+  if (!ed.confirmRemoval) {
+    ed.confirmRemoval = true;
+    askRender(true);
     return;
   }
-  const nombre = ed.datos.nombre;
-  const r = await intentar(enviar(`/api/equipo/agentes/${encodeURIComponent(ed.id)}/retirar`), `${nombre} ya no está en ${v('la_oficina')}.`);
+  const name = ed.data.name;
+  const r = await attempt(send(`/api/team/agents/${encodeURIComponent(ed.id)}/retire`), `${name} ya no está en ${v('the_office')}.`);
   if (!r) {
-    ed.confirmarRetiro = false;
-    pedirRender(true);
+    ed.confirmRemoval = false;
+    askRender(true);
     return;
   }
-  if (estado.agenteSeleccionado === ed.id) estado.agenteSeleccionado = null;
-  await refrescarConfig('equipo');
+  if (status.selectedAgent === ed.id) status.selectedAgent = null;
+  await refreshConfig('team');
 }
 
-// --- tema
+// --- theme
 
-function temaPorId(id) {
-  return estado.config?.vista.temas?.find((t) => t.id === id)?.tema ?? null;
+function themeById(id) {
+  return status.config?.view.themes?.find((t) => t.id === id)?.theme ?? null;
 }
 
-/** Muestra el tema en la oficina sin guardarlo; null vuelve al guardado. */
-function probarTema(id) {
-  const cf = estado.config;
+/** Shows the theme in the office without saving it; null goes back to the saved one. */
+function previewTheme(id) {
+  const cf = status.config;
   if (!cf) return;
-  const actual = cf.vista.oficina.tema ?? 'oficina';
-  cf.probando = id && id !== actual ? id : null;
-  const t = cf.probando ? temaPorId(cf.probando) : null;
-  estado.oficina?.probarTema(t);
-  aplicarVocabulario(t ?? estado.tema);
-  ponerModo(estado.modo ?? 'peticion');
-  pedirRender(true);
+  const current = cf.view.office.theme ?? 'office';
+  cf.previewing = id && id !== current ? id : null;
+  const t = cf.previewing ? themeById(cf.previewing) : null;
+  status.office?.previewTheme(t);
+  applyVocabulary(t ?? status.theme);
+  setMode(status.mode ?? 'request');
+  askRender(true);
 }
 
-async function guardarTema() {
-  const cf = estado.config;
-  if (!cf?.probando || cf.guardandoTema) return;
-  cf.guardandoTema = true;
-  pedirRender(true);
-  const o = cf.vista.oficina;
-  const nombre = cf.vista.temas.find((t) => t.id === cf.probando)?.nombre ?? cf.probando;
-  const r = await intentar(enviar('/api/equipo/oficina', { nombre: o.nombre, empresa: o.empresa, persona: o.persona, ejemplos: o.ejemplos, tema: cf.probando }), `Tema «${nombre}» guardado.`);
-  cf.guardandoTema = false;
+async function saveTheme() {
+  const cf = status.config;
+  if (!cf?.previewing || cf.themeSaving) return;
+  cf.themeSaving = true;
+  askRender(true);
+  const o = cf.view.office;
+  const name = cf.view.themes.find((t) => t.id === cf.previewing)?.name ?? cf.previewing;
+  const r = await attempt(send('/api/team/office', { name: o.name, company: o.company, person: o.person, examples: o.examples, theme: cf.previewing }), `Tema «${name}» guardado.`);
+  cf.themeSaving = false;
   if (!r) {
-    pedirRender(true);
+    askRender(true);
     return;
   }
-  cf.probando = null;
-  await refrescarConfig('tema');
+  cf.previewing = null;
+  await refreshConfig('theme');
 }
 
-function miniaturaDe(t) {
-  const cf = estado.config;
-  let lienzo = cf.miniaturas.get(t.id);
-  if (lienzo) return lienzo;
-  lienzo = document.createElement('canvas');
-  lienzo.className = 'tema-miniatura';
-  lienzo.setAttribute('aria-hidden', 'true');
-  const datos = estado.oficina?.datosEscena();
-  if (datos) {
+function thumbnailOf(t) {
+  const cf = status.config;
+  let canvas = cf.thumbnails.get(t.id);
+  if (canvas) return canvas;
+  canvas = document.createElement('canvas');
+  canvas.className = 'theme-thumbnail';
+  canvas.setAttribute('aria-hidden', 'true');
+  const data = status.office?.sceneData();
+  if (data) {
     try {
-      dibujarMiniatura(lienzo, { ...datos, tema: t.tema, temaActual: cf.probando ? temaPorId(cf.probando) : datos.tema });
+      drawThumbnail(canvas, { ...data, theme: t.theme, currentTheme: cf.previewing ? themeById(cf.previewing) : data.theme });
     } catch (e) {
       console.warn('No se pudo dibujar la miniatura del tema', t.id, e);
     }
   }
-  cf.miniaturas.set(t.id, lienzo);
-  return lienzo;
+  cf.thumbnails.set(t.id, canvas);
+  return canvas;
 }
 
-function seccionTema() {
-  const cf = estado.config;
-  const temas = cf.vista.temas ?? [];
-  const actual = cf.vista.oficina.tema ?? 'oficina';
-  const elegido = cf.probando ?? actual;
-  const nombreElegido = temas.find((t) => t.id === elegido)?.nombre ?? elegido;
+function themeSection() {
+  const cf = status.config;
+  const themes = cf.view.themes ?? [];
+  const current = cf.view.office.theme ?? 'office';
+  const chosen = cf.previewing ?? current;
+  const chosenName = themes.find((t) => t.id === chosen)?.name ?? chosen;
   return el(
     'div',
-    { class: 'config-temas' },
-    el('p', { class: 'campo-ayuda' }, 'Cada tema cambia el edificio, los muebles, los colores y cómo se llaman las cosas. No toca agentes, permisos ni peticiones. Elige uno para verlo en la oficina antes de guardarlo.'),
+    { class: 'config-themes' },
+    el('p', { class: 'field-help' }, 'Cada tema cambia el edificio, los muebles, los colores y cómo se llaman las cosas. No toca agentes, permisos ni peticiones. Elige uno para verlo en la oficina antes de guardarlo.'),
     el(
       'div',
-      { class: 'temas-lista', role: 'radiogroup', 'aria-label': 'Tema' },
-      temas.map((t) =>
+      { class: 'themes-list', role: 'radiogroup', 'aria-label': 'Tema' },
+      themes.map((t) =>
         el(
           'label',
-          { class: 'tema-tarjeta', dataset: { elegido: String(t.id === elegido) } },
-          el('input', { type: 'radio', name: 'tema-config', value: t.id, checked: t.id === elegido ? true : null, onchange: () => probarTema(t.id) }),
-          miniaturaDe(t),
-          el('span', { class: 'tema-texto' }, el('span', { class: 'tema-nombre' }, el('strong', {}, t.nombre), t.id === actual ? el('span', { class: 'tema-en-uso' }, 'En uso') : null), el('span', { class: 'campo-ayuda' }, t.descripcion)),
+          { class: 'theme-card', dataset: { chosen: String(t.id === chosen) } },
+          el('input', { type: 'radius', name: 'theme-config', value: t.id, checked: t.id === chosen ? true : null, onchange: () => previewTheme(t.id) }),
+          thumbnailOf(t),
+          el('span', { class: 'theme-text' }, el('span', { class: 'theme-name' }, el('strong', {}, t.name), t.id === current ? el('span', { class: 'theme-in-use' }, 'En uso') : null), el('span', { class: 'field-help' }, t.description)),
         ),
       ),
     ),
     el(
       'div',
-      { class: 'acciones config-pie' },
-      el('button', { type: 'button', class: 'boton-principal', disabled: elegido === actual || cf.guardandoTema ? true : null, onclick: guardarTema }, cf.guardandoTema ? 'Guardando…' : elegido === actual ? 'Es el tema en uso' : `Usar «${nombreElegido}»`),
-      elegido !== actual ? el('button', { type: 'button', class: 'boton', onclick: () => probarTema(null) }, 'Volver al tema en uso') : null,
+      { class: 'actions config-footer' },
+      el('button', { type: 'button', class: 'primary-button', disabled: chosen === current || cf.themeSaving ? true : null, onclick: saveTheme }, cf.themeSaving ? 'Guardando…' : chosen === current ? 'Es el tema en uso' : `Usar «${chosenName}»`),
+      chosen !== current ? el('button', { type: 'button', class: 'button', onclick: () => previewTheme(null) }, 'Volver al tema en uso') : null,
     ),
   );
 }
 
-// --- equipo
+// --- team
 
-function seccionEquipo() {
-  if (estado.editor) return formularioAgente();
-  const vista = estado.config.vista;
-  const nombrePlantilla = (id) => vista.plantillas.find((p) => p.id === id)?.nombre ?? (id === 'personalizada' ? 'Permisos a mano' : 'Permisos de la oficina');
-  const grupos = vista.areas.map((ar) => [ar, vista.agentes.filter((a) => a.area === ar.id)]).filter(([, lista]) => lista.length);
+function teamSection() {
+  if (status.editor) return agentForm();
+  const view = status.config.view;
+  const templateName = (id) => view.templates.find((p) => p.id === id)?.name ?? (id === 'custom' ? 'Permisos a mano' : 'Permisos de la oficina');
+  const groups = view.areas.map((ar) => [ar, view.agents.filter((a) => a.area === ar.id)]).filter(([, list]) => list.length);
   return el(
     'div',
-    { class: 'config-equipo' },
-    el('div', { class: 'acciones primera' }, el('button', { type: 'button', class: 'boton-principal', onclick: () => irASeccion('equipo', null) }, `Sumar un ${v('agente')}`)),
-    el('p', { class: 'campo-ayuda' }, `Se guarda en ${vista.archivo}. Los cambios se aplican al momento; quien está trabajando termina su sesión como empezó.`),
-    grupos.map(([ar, lista]) =>
+    { class: 'config-team' },
+    el('div', { class: 'actions first' }, el('button', { type: 'button', class: 'primary-button', onclick: () => goToSection('team', null) }, `Sumar un ${v('agent')}`)),
+    el('p', { class: 'field-help' }, `Se guarda en ${view.file}. Los cambios se aplican al momento; quien está trabajando termina su sesión como empezó.`),
+    groups.map(([ar, list]) =>
       el(
         'section',
-        { class: 'grupo' },
-        el('h2', {}, ar.nombre),
+        { class: 'group' },
+        el('h2', {}, ar.name),
         el(
           'ul',
-          { class: 'lista' },
-          lista.map((a) =>
+          { class: 'list' },
+          list.map((a) =>
             el(
               'li',
-              { class: 'config-agente' },
-              el('span', { class: 'avatar-mini', style: { '--color-area': ar.color ?? '#7A869A' }, 'aria-hidden': 'true' }, a.nombre.slice(0, 1)),
-              el('span', { class: 'config-agente-texto' }, el('strong', {}, a.nombre), el('span', { class: 'campo-ayuda' }, a.tipo === 'automata' ? `${a.rol || 'Autómata'}. No usa IA` : `${a.rol || 'Sin rol'}. ${nombrePlantilla(a.plantilla)}`)),
-              el('button', { type: 'button', class: 'boton boton-chico', 'aria-label': `Editar a ${a.nombre}`, onclick: () => irASeccion('equipo', a.id) }, 'Editar'),
+              { class: 'config-agent' },
+              el('span', { class: 'avatar-mini', style: { '--color-area': ar.color ?? '#7A869A' }, 'aria-hidden': 'true' }, a.name.slice(0, 1)),
+              el('span', { class: 'config-agent-text' }, el('strong', {}, a.name), el('span', { class: 'field-help' }, a.type === 'automaton' ? `${a.role || 'Autómata'}. No usa IA` : `${a.role || 'Sin rol'}. ${templateName(a.template)}`)),
+              el('button', { type: 'button', class: 'button small-button', 'aria-label': `Editar a ${a.name}`, onclick: () => goToSection('team', a.id) }, 'Editar'),
             ),
           ),
         ),
@@ -2026,202 +2026,202 @@ function seccionEquipo() {
   );
 }
 
-function vistaConfiguracion() {
-  const cf = estado.config;
-  const cabeza = el(
+function settingsView() {
+  const cf = status.config;
+  const head = el(
     'div',
-    { class: 'config-cabeza' },
-    el('h2', { id: 'config-titulo' }, 'Configuración'),
-    el('button', { type: 'button', class: 'mini', 'aria-label': 'Cerrar la configuración', title: 'Cerrar (Esc)', onclick: cerrarConfiguracion }, '×'),
+    { class: 'config-head' },
+    el('h2', { id: 'config-title' }, 'Configuración'),
+    el('button', { type: 'button', class: 'mini', 'aria-label': 'Cerrar la configuración', title: 'Cerrar (Esc)', onclick: closeSettings }, '×'),
   );
-  if (cf.cargando) return el('div', { class: 'config' }, cabeza, el('p', { class: 'vacio' }, 'Abriendo la configuración…'));
-  const secciones = el(
+  if (cf.loading) return el('div', { class: 'config' }, head, el('p', { class: 'empty' }, 'Abriendo la configuración…'));
+  const sections = el(
     'div',
-    { class: 'subvistas config-secciones', role: 'group', 'aria-label': 'Qué configurar' },
-    SECCIONES_CONFIG.map(([id, nombre]) => el('button', { type: 'button', 'aria-pressed': String(cf.seccion === id), onclick: () => cf.seccion !== id && irASeccion(id) }, nombre())),
+    { class: 'subviews config-sections', role: 'group', 'aria-label': 'Qué configurar' },
+    SECTIONS_CONFIG.map(([id, name]) => el('button', { type: 'button', 'aria-pressed': String(cf.section === id), onclick: () => cf.section !== id && goToSection(id) }, name())),
   );
-  const cuerpo = cf.seccion === 'oficina' ? formularioOficina() : cf.seccion === 'tema' ? seccionTema() : seccionEquipo();
-  return el('div', { class: 'config', role: 'region', 'aria-labelledby': 'config-titulo' }, cabeza, secciones, cuerpo);
+  const body = cf.section === 'office' ? officeForm() : cf.section === 'theme' ? themeSection() : teamSection();
+  return el('div', { class: 'config', role: 'region', 'aria-labelledby': 'config-title' }, head, sections, body);
 }
 
-function formularioAgente() {
-  const ed = estado.editor;
-  if (ed.cargando) return el('div', { class: 'grupo' }, el('p', { class: 'vacio' }, 'Abriendo la ficha…'));
-  if (ed.id === 'oficina') return formularioOficina();
-  const { vista, datos: d } = ed;
-  const automata = d.tipo === 'automata';
+function agentForm() {
+  const ed = status.editor;
+  if (ed.loading) return el('div', { class: 'group' }, el('p', { class: 'empty' }, 'Abriendo la ficha…'));
+  if (ed.id === 'office') return officeForm();
+  const { view, data: d } = ed;
+  const automaton = d.type === 'automaton';
   const set = (k) => (e) => (d[k] = e.target.value);
-  const ap = (d.apariencia ??= {});
-  const probar = () => ed.id && estado.oficina?.probarApariencia(ed.id, { ...ap });
+  const ap = (d.appearance ??= {});
+  const preview = () => ed.id && status.office?.previewAppearance(ed.id, { ...ap });
   const setAp = (k) => (e) => {
     if (e.target.value) ap[k] = e.target.value;
     else delete ap[k];
-    probar();
+    preview();
   };
-  const opcion = (valor, texto, actual) => el('option', { value: valor, selected: valor === (actual ?? '') ? true : null }, texto);
-  const plantillas = [...vista.plantillas, ...(d.plantilla === 'personalizada' ? [{ id: 'personalizada', nombre: 'Personalizada', descripcion: 'Su lista de herramientas se hizo a mano en el archivo del equipo; desde aquí no se cambia.' }] : []), ...(d.plantilla === 'predeterminada' ? [{ id: 'predeterminada', nombre: 'Las de la oficina', descripcion: 'Usa las herramientas que el archivo del equipo da por defecto.' }] : [])];
-  const color = (k, texto, porDefecto) =>
-    el('label', { class: 'muestra' }, el('input', { type: 'color', value: ap[k] ?? porDefecto, oninput: (e) => ((ap[k] = e.target.value), probar()) }), el('span', {}, texto));
+  const option = (value, text, current) => el('option', { value: value, selected: value === (current ?? '') ? true : null }, text);
+  const templates = [...view.templates, ...(d.template === 'custom' ? [{ id: 'custom', name: 'Personalizada', description: 'Su lista de herramientas se hizo a mano en el archivo del equipo; desde aquí no se cambia.' }] : []), ...(d.template === 'default' ? [{ id: 'default', name: 'Las de la oficina', description: 'Usa las herramientas que el archivo del equipo da por defecto.' }] : [])];
+  const color = (k, text, fallback) =>
+    el('label', { class: 'sample' }, el('input', { type: 'color', value: ap[k] ?? fallback, oninput: (e) => ((ap[k] = e.target.value), preview()) }), el('span', {}, text));
 
   return el(
     'form',
     {
-      class: 'formulario editor-agente',
+      class: 'form editor-agent',
       onsubmit: (e) => {
         e.preventDefault();
-        guardarEditor();
+        saveEditor();
       },
     },
-    el('button', { type: 'button', class: 'enlace volver', onclick: cerrarEditor }, `Volver a ${v('equipo')}`),
-    el('h2', {}, ed.id ? `Ficha de ${estado.agentes.get(ed.id)?.nombre ?? d.nombre}` : `Sumar un ${v('agente')}`),
-    el('p', { class: 'campo-ayuda' }, `Se guarda en ${vista.archivo} y ${v('la_oficina')} lo aplica al momento. Si está trabajando, termina su sesión como empezó.`),
-    campo('Nombre', el('input', { type: 'text', value: d.nombre ?? '', maxlength: '40', required: true, oninput: set('nombre') })),
-    campo('Rol', el('input', { type: 'text', value: d.rol ?? '', maxlength: '60', placeholder: 'Por ejemplo: Redactora', oninput: set('rol') })),
-    campo('Área', el('select', { onchange: set('area'), disabled: d.coordinador ? true : null }, vista.areas.map((a) => opcion(a.id, a.nombre, d.area)))),
-    campo('Qué hace', el('textarea', { rows: '2', maxlength: '400', oninput: set('descripcion') }, d.descripcion ?? ''), 'Una o dos frases. Quien reparte el trabajo lo usa para saber a quién encargarle qué.'),
-    automata
-      ? el('p', { class: 'campo-ayuda' }, 'Es un autómata: no usa IA, así que no tiene instrucciones, modelo ni permisos.')
+    el('button', { type: 'button', class: 'link back', onclick: closeEditor }, `Volver a ${v('team')}`),
+    el('h2', {}, ed.id ? `Ficha de ${status.agents.get(ed.id)?.name ?? d.name}` : `Sumar un ${v('agent')}`),
+    el('p', { class: 'field-help' }, `Se guarda en ${view.file} y ${v('the_office')} lo aplica al momento. Si está trabajando, termina su sesión como empezó.`),
+    field('Nombre', el('input', { type: 'text', value: d.name ?? '', maxlength: '40', required: true, oninput: set('name') })),
+    field('Rol', el('input', { type: 'text', value: d.role ?? '', maxlength: '60', placeholder: 'Por ejemplo: Redactora', oninput: set('role') })),
+    field('Área', el('select', { onchange: set('area'), disabled: d.coordinator ? true : null }, view.areas.map((a) => option(a.id, a.name, d.area)))),
+    field('Qué hace', el('textarea', { rows: '2', maxlength: '400', oninput: set('description') }, d.description ?? ''), 'Una o dos frases. Quien reparte el trabajo lo usa para saber a quién encargarle qué.'),
+    automaton
+      ? el('p', { class: 'field-help' }, 'Es un autómata: no usa IA, así que no tiene instrucciones, modelo ni permisos.')
       : [
-          campo('Instrucciones', el('textarea', { rows: '5', maxlength: '6000', oninput: set('instrucciones') }, d.instrucciones ?? ''), 'Cómo trabaja: qué revisar, qué entregar, qué no hacer.'),
-          vista.modelos
-            ? campo('Modelo', el('select', { onchange: set('modelo') }, vista.modelos.map((m) => opcion(m, m ? m.charAt(0).toUpperCase() + m.slice(1) : `El predeterminado de ${vista.motor?.nombre ?? 'Claude Code'}`, d.modelo))))
-            : campo('Modelo', el('input', { type: 'text', value: d.modelo ?? '', maxlength: '80', spellcheck: 'false', placeholder: vista.motor?.modelo ? `El de la oficina: ${vista.motor.modelo}` : `El predeterminado de ${vista.motor?.nombre ?? 'la IA'}`, oninput: set('modelo') }), `Vacío usa el de la oficina. Escribe el nombre exacto de un modelo de ${vista.motor?.nombre ?? 'tu IA'}.`),
+          field('Instrucciones', el('textarea', { rows: '5', maxlength: '6000', oninput: set('instructions') }, d.instructions ?? ''), 'Cómo trabaja: qué revisar, qué entregar, qué no hacer.'),
+          view.models
+            ? field('Modelo', el('select', { onchange: set('model') }, view.models.map((m) => option(m, m ? m.charAt(0).toUpperCase() + m.slice(1) : `El predeterminado de ${view.engine?.name ?? 'Claude Code'}`, d.model))))
+            : field('Modelo', el('input', { type: 'text', value: d.model ?? '', maxlength: '80', spellcheck: 'false', placeholder: view.engine?.model ? `El de la oficina: ${view.engine.model}` : `El predeterminado de ${view.engine?.name ?? 'la IA'}`, oninput: set('model') }), `Vacío usa el de la oficina. Escribe el nombre exacto de un modelo de ${view.engine?.name ?? 'tu IA'}.`),
           el(
             'fieldset',
-            { class: 'plantillas' },
+            { class: 'templates' },
             el('legend', {}, 'Permisos'),
-            plantillas.map((p) =>
+            templates.map((p) =>
               el(
                 'label',
-                { class: 'plantilla' },
-                el('input', { type: 'radio', name: 'plantilla', value: p.id, checked: d.plantilla === p.id ? true : null, onchange: () => ((d.plantilla = p.id), pedirRender(true)) }),
-                el('span', {}, el('strong', {}, p.nombre), el('span', { class: 'campo-ayuda' }, p.descripcion)),
+                { class: 'template' },
+                el('input', { type: 'radius', name: 'template', value: p.id, checked: d.template === p.id ? true : null, onchange: () => ((d.template = p.id), askRender(true)) }),
+                el('span', {}, el('strong', {}, p.name), el('span', { class: 'field-help' }, p.description)),
               ),
             ),
           ),
           el(
             'fieldset',
-            { class: 'carpetas-editor' },
+            { class: 'folders-editor' },
             el('legend', {}, 'Carpetas adicionales'),
-            d.carpetas_extra.length
+            d.extra_folders.length
               ? el(
                   'ul',
-                  { class: 'lista' },
-                  d.carpetas_extra.map((c, i) =>
+                  { class: 'list' },
+                  d.extra_folders.map((c, i) =>
                     el(
                       'li',
-                      { class: 'carpeta-fila' },
-                      el('span', { class: 'carpeta-ruta', title: c.ruta }, c.ruta),
-                      el('label', { class: 'interruptor-chico' }, el('input', { type: 'checkbox', checked: c.escritura ? true : null, onchange: (e) => (c.escritura = e.target.checked) }), 'Puede escribir'),
-                      el('button', { type: 'button', class: 'mini', 'aria-label': `Quitar ${c.ruta}`, onclick: () => (d.carpetas_extra.splice(i, 1), pedirRender(true)) }, '×'),
+                      { class: 'folder-row' },
+                      el('span', { class: 'folder-path', title: c.path }, c.path),
+                      el('label', { class: 'small-switch' }, el('input', { type: 'checkbox', checked: c.write ? true : null, onchange: (e) => (c.write = e.target.checked) }), 'Puede escribir'),
+                      el('button', { type: 'button', class: 'mini', 'aria-label': `Quitar ${c.path}`, onclick: () => (d.extra_folders.splice(i, 1), askRender(true)) }, '×'),
                     ),
                   ),
                 )
-              : el('p', { class: 'campo-ayuda' }, 'Solo su carpeta de trabajo. Agrega otras para que pueda leerlas (y, si marcas, escribir en ellas).'),
+              : el('p', { class: 'field-help' }, 'Solo su carpeta de trabajo. Agrega otras para que pueda leerlas (y, si marcas, escribir en ellas).'),
             el(
               'button',
               {
                 type: 'button',
-                class: 'boton boton-chico',
+                class: 'button small-button',
                 onclick: () => {
-                  selector.alElegir = (ruta) => {
-                    const corta = ruta.replace(/^\/(Users|home)\/[^/]+/, '~');
-                    if (!d.carpetas_extra.some((c) => c.ruta === corta)) d.carpetas_extra.push({ ruta: corta, escritura: false });
-                    pedirRender(true);
+                  selector.onChoose = (filePath) => {
+                    const short = filePath.replace(/^\/(Users|home)\/[^/]+/, '~');
+                    if (!d.extra_folders.some((c) => c.path === short)) d.extra_folders.push({ path: short, write: false });
+                    askRender(true);
                   };
-                  abrirSelectorCarpetas('editor');
+                  openSelectorFolders('editor');
                 },
               },
               'Agregar carpeta…',
             ),
           ),
         ],
-    !ed.id && vista.coordinadores.some((c) => !c.todos)
+    !ed.id && view.coordinators.some((c) => !c.all)
       ? el(
           'fieldset',
-          { class: 'plantillas' },
+          { class: 'templates' },
           el('legend', {}, 'Quién le encarga trabajo'),
-          vista.coordinadores.map((c) =>
+          view.coordinators.map((c) =>
             el(
               'label',
-              { class: 'plantilla' },
-              el('input', { type: 'checkbox', checked: c.todos || d.encargan.includes(c.id) ? true : null, disabled: c.todos ? true : null, onchange: (e) => (d.encargan = e.target.checked ? [...d.encargan, c.id] : d.encargan.filter((x) => x !== c.id)) }),
-              el('span', {}, c.nombre, c.todos ? el('span', { class: 'campo-ayuda' }, ' (reparte a todos)') : null),
+              { class: 'template' },
+              el('input', { type: 'checkbox', checked: c.all || d.assigners.includes(c.id) ? true : null, disabled: c.all ? true : null, onchange: (e) => (d.assigners = e.target.checked ? [...d.assigners, c.id] : d.assigners.filter((x) => x !== c.id)) }),
+              el('span', {}, c.name, c.all ? el('span', { class: 'field-help' }, ' (reparte a todos)') : null),
             ),
           ),
         )
       : null,
     el(
       'fieldset',
-      { class: 'apariencia' },
+      { class: 'appearance' },
       el('legend', {}, ed.id ? 'Apariencia (mírala cambiar en la oficina)' : 'Apariencia'),
       el(
         'div',
-        { class: 'apariencia-selects' },
-        campo('Peinado', el('select', { onchange: setAp('peinado') }, opcion('', 'Al azar', ap.peinado), vista.peinados.map((x) => opcion(x, x.charAt(0).toUpperCase() + x.slice(1), ap.peinado)))),
-        campo('Ropa', el('select', { onchange: setAp('prenda') }, opcion('', 'Al azar', ap.prenda), vista.prendas.map((x) => opcion(x, x === 'sueter' ? 'Suéter' : x.charAt(0).toUpperCase() + x.slice(1), ap.prenda)))),
-        campo('Accesorio', el('select', { onchange: setAp('accesorio') }, opcion('', 'Al azar', ap.accesorio), vista.accesorios.map((x) => opcion(x, x === 'audifonos' ? 'Audífonos' : x.charAt(0).toUpperCase() + x.slice(1), ap.accesorio)))),
+        { class: 'appearance-selects' },
+        field('Peinado', el('select', { onchange: setAp('hairstyle') }, option('', 'Al azar', ap.hairstyle), view.hairstyles.map((x) => option(x, x.charAt(0).toUpperCase() + x.slice(1), ap.hairstyle)))),
+        field('Ropa', el('select', { onchange: setAp('outfit') }, option('', 'Al azar', ap.outfit), view.outfits.map((x) => option(x, x === 'sweater' ? 'Suéter' : x.charAt(0).toUpperCase() + x.slice(1), ap.outfit)))),
+        field('Accesorio', el('select', { onchange: setAp('accessory') }, option('', 'Al azar', ap.accessory), view.accessories.map((x) => option(x, x === 'headphones' ? 'Audífonos' : x.charAt(0).toUpperCase() + x.slice(1), ap.accessory)))),
       ),
-      el('div', { class: 'apariencia-colores' }, color('piel', 'Piel', '#E0AC83'), color('pelo', 'Pelo', '#2B2420'), color('ropa', 'Ropa', '#56657F'), color('pantalon', 'Pantalón', '#3A4250')),
+      el('div', { class: 'appearance-colors' }, color('skin', 'Piel', '#E0AC83'), color('hair', 'Pelo', '#2B2420'), color('clothes', 'Ropa', '#56657F'), color('pants', 'Pantalón', '#3A4250')),
     ),
     el(
       'div',
-      { class: 'acciones' },
-      el('button', { type: 'submit', class: 'boton-principal', disabled: ed.guardando ? true : null }, ed.guardando ? 'Guardando…' : ed.id ? 'Guardar cambios' : 'Sumar a la oficina'),
-      el('button', { type: 'button', class: 'boton', onclick: cerrarEditor }, 'Cancelar'),
-      ed.id && !d.coordinador ? el('button', { type: 'button', class: 'boton boton-peligro', onclick: retirarDesdeEditor }, ed.confirmarRetiro ? `Sí, retirar a ${d.nombre}` : `Retirar ${v('de_la_oficina')}`) : null,
+      { class: 'actions' },
+      el('button', { type: 'submit', class: 'primary-button', disabled: ed.saving ? true : null }, ed.saving ? 'Guardando…' : ed.id ? 'Guardar cambios' : 'Sumar a la oficina'),
+      el('button', { type: 'button', class: 'button', onclick: closeEditor }, 'Cancelar'),
+      ed.id && !d.coordinator ? el('button', { type: 'button', class: 'button danger-button', onclick: retireFromEditor }, ed.confirmRemoval ? `Sí, retirar a ${d.name}` : `Retirar ${v('of_the_office')}`) : null,
     ),
-    ed.confirmarRetiro ? el('p', { class: 'campo-ayuda' }, 'Sale del archivo del equipo y de la oficina. Sus entregas y archivos se quedan. Queda una copia del equipo anterior en equipo/versiones/.') : null,
+    ed.confirmRemoval ? el('p', { class: 'field-help' }, 'Sale del archivo del equipo y de la oficina. Sus entregas y archivos se quedan. Queda una copia del equipo anterior en team/versions/.') : null,
   );
 }
 
-function formularioOficina() {
-  const { vista, datos: d } = estado.editor;
+function officeForm() {
+  const { view, data: d } = status.editor;
   const set = (k) => (e) => (d[k] = e.target.value);
   return el(
     'form',
     {
-      class: 'formulario',
+      class: 'form',
       onsubmit: (e) => {
         e.preventDefault();
-        guardarEditor();
+        saveEditor();
       },
     },
-    el('p', { class: 'campo-ayuda' }, `Cómo se llama ${v('la_oficina')}, quién la usa y los ejemplos que salen bajo la caja de ${v('peticiones')}. Se guarda en ${vista.archivo}.`),
-    campo('Nombre', el('input', { type: 'text', value: d.nombre ?? '', maxlength: '60', required: true, oninput: set('nombre') })),
-    campo('Empresa o proyecto', el('input', { type: 'text', value: d.empresa ?? '', maxlength: '60', oninput: set('empresa') }), 'Opcional. Sale debajo del nombre.'),
-    campo('Tu nombre', el('input', { type: 'text', value: d.persona ?? '', maxlength: '40', placeholder: 'quien usa la oficina', oninput: set('persona') }), 'Así te llaman los agentes en sus preguntas y entregas.'),
+    el('p', { class: 'field-help' }, `Cómo se llama ${v('the_office')}, quién la usa y los ejemplos que salen bajo la caja de ${v('requests')}. Se guarda en ${view.file}.`),
+    field('Nombre', el('input', { type: 'text', value: d.name ?? '', maxlength: '60', required: true, oninput: set('name') })),
+    field('Empresa o proyecto', el('input', { type: 'text', value: d.company ?? '', maxlength: '60', oninput: set('company') }), 'Opcional. Sale debajo del nombre.'),
+    field('Tu nombre', el('input', { type: 'text', value: d.person ?? '', maxlength: '40', placeholder: 'quien usa la oficina', oninput: set('person') }), 'Así te llaman los agentes en sus preguntas y entregas.'),
     el(
       'fieldset',
-      { class: 'campo campo-grupo' },
-      el('legend', { class: 'campo-etiqueta' }, `Ejemplos de ${v('peticiones')}`),
-      d.ejemplos.map((x, i) => el('input', { type: 'text', value: x, maxlength: '80', placeholder: `Ejemplo ${i + 1}`, 'aria-label': `Ejemplo ${i + 1}`, oninput: (e) => (d.ejemplos[i] = e.target.value) })),
-      el('span', { class: 'campo-ayuda' }, `Hasta tres. Salen como botones bajo la caja de ${v('peticiones')}; los vacíos no se muestran.`),
+      { class: 'field field-group' },
+      el('legend', { class: 'field-label' }, `Ejemplos de ${v('requests')}`),
+      d.examples.map((x, i) => el('input', { type: 'text', value: x, maxlength: '80', placeholder: `Ejemplo ${i + 1}`, 'aria-label': `Ejemplo ${i + 1}`, oninput: (e) => (d.examples[i] = e.target.value) })),
+      el('span', { class: 'field-help' }, `Hasta tres. Salen como botones bajo la caja de ${v('requests')}; los vacíos no se muestran.`),
     ),
     el(
       'fieldset',
-      { class: 'campo campo-grupo' },
-      el('legend', { class: 'campo-etiqueta' }, 'Tope de gasto diario con llave de API'),
-      el('label', { class: 'tope-fila' }, el('span', {}, 'US$ por día'), el('input', { type: 'text', inputmode: 'decimal', value: String(d.tope_usd ?? ''), placeholder: 'Sin tope', oninput: set('tope_usd') })),
-      el('label', { class: 'tope-fila' }, el('span', {}, 'Tokens por día'), el('input', { type: 'text', inputmode: 'numeric', value: d.tope_tokens === '' || d.tope_tokens == null ? '' : Number(d.tope_tokens).toLocaleString('es'), placeholder: 'Sin tope', oninput: set('tope_tokens') })),
-      el('span', { class: 'campo-ayuda' }, 'Los tokens cuentan cuando la IA no informa el costo. Solo cuenta lo que se cobra a una llave de API, no tu plan de Claude o ChatGPT. Al llegar, lo que está trabajando termina y lo nuevo espera a mañana. Vacío: sin tope.'),
+      { class: 'field field-group' },
+      el('legend', { class: 'field-label' }, 'Tope de gasto diario con llave de API'),
+      el('label', { class: 'cap-row' }, el('span', {}, 'US$ por día'), el('input', { type: 'text', inputmode: 'decimal', value: String(d.cap_usd ?? ''), placeholder: 'Sin tope', oninput: set('cap_usd') })),
+      el('label', { class: 'cap-row' }, el('span', {}, 'Tokens por día'), el('input', { type: 'text', inputmode: 'numeric', value: d.cap_tokens === '' || d.cap_tokens == null ? '' : Number(d.cap_tokens).toLocaleString('es'), placeholder: 'Sin tope', oninput: set('cap_tokens') })),
+      el('span', { class: 'field-help' }, 'Los tokens cuentan cuando la IA no informa el costo. Solo cuenta lo que se cobra a una llave de API, no tu plan de Claude o ChatGPT. Al llegar, lo que está trabajando termina y lo nuevo espera a mañana. Vacío: sin tope.'),
     ),
-    el('div', { class: 'acciones config-pie' }, el('button', { type: 'submit', class: 'boton-principal', disabled: estado.editor.guardando ? true : null }, estado.editor.guardando ? 'Guardando…' : 'Guardar'), el('button', { type: 'button', class: 'boton', onclick: cerrarEditor }, 'Cerrar sin guardar')),
+    el('div', { class: 'actions config-footer' }, el('button', { type: 'submit', class: 'primary-button', disabled: status.editor.saving ? true : null }, status.editor.saving ? 'Guardando…' : 'Guardar'), el('button', { type: 'button', class: 'button', onclick: closeEditor }, 'Cerrar sin guardar')),
   );
 }
 
-// ------------------------------------------------------------------ agenda
+// ------------------------------------------------------------------ scheduler
 
-const MODOS_FRECUENCIA = [
-  ['minutos', 'Cada cierto número de minutos'],
-  ['hora', 'Cada hora'],
-  ['diario', 'Todos los días'],
-  ['laborales', 'De lunes a viernes'],
-  ['semana', 'Ciertos días de la semana'],
-  ['mes', 'Una vez al mes'],
+const FREQUENCY_MODES = [
+  ['minutes', 'Cada cierto número de minutos'],
+  ['hour', 'Cada hora'],
+  ['daily', 'Todos los días'],
+  ['weekdays', 'De lunes a viernes'],
+  ['week', 'Ciertos días de la semana'],
+  ['month', 'Una vez al mes'],
   ['cron', 'Avanzado (cron)'],
 ];
-const DIAS = [
+const DAYS = [
   [1, 'Lu'],
   [2, 'Ma'],
   [3, 'Mi'],
@@ -2231,473 +2231,473 @@ const DIAS = [
   [0, 'Do'],
 ];
 
-function leerFrecuencia(expr) {
-  const [mi, ho, di, me, se] = String(expr).split(' ');
+function readFrequency(expr) {
+  const [minuteField, hourField, dayField, monthField, weekdayField] = String(expr).split(' ');
   const n = (x) => /^\d+$/.test(x);
-  const hora = (h, m) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  const hour = (h, m) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   let m;
-  if ((m = mi.match(/^\*\/(\d+)$/)) && ho === '*' && di === '*' && me === '*' && se === '*') return { modo: 'minutos', n: Number(m[1]) };
-  if (n(mi) && ho === '*' && di === '*' && me === '*' && se === '*') return { modo: 'hora', minuto: Number(mi) };
-  if (n(mi) && n(ho) && me === '*') {
-    if (di === '*' && se === '*') return { modo: 'diario', hora: hora(ho, mi) };
-    if (di === '*' && se === '1-5') return { modo: 'laborales', hora: hora(ho, mi) };
-    if (di === '*' && /^[0-7](,[0-7])*$/.test(se)) return { modo: 'semana', hora: hora(ho, mi), dias: se.split(',').map((d) => Number(d) % 7) };
-    if (n(di) && se === '*') return { modo: 'mes', hora: hora(ho, mi), dia: Number(di) };
+  if ((m = minuteField.match(/^\*\/(\d+)$/)) && hourField === '*' && dayField === '*' && monthField === '*' && weekdayField === '*') return { mode: 'minutes', n: Number(m[1]) };
+  if (n(minuteField) && hourField === '*' && dayField === '*' && monthField === '*' && weekdayField === '*') return { mode: 'hour', minute: Number(minuteField) };
+  if (n(minuteField) && n(hourField) && monthField === '*') {
+    if (dayField === '*' && weekdayField === '*') return { mode: 'daily', hour: hour(hourField, minuteField) };
+    if (dayField === '*' && weekdayField === '1-5') return { mode: 'weekdays', hour: hour(hourField, minuteField) };
+    if (dayField === '*' && /^[0-7](,[0-7])*$/.test(weekdayField)) return { mode: 'week', hour: hour(hourField, minuteField), days: weekdayField.split(',').map((d) => Number(d) % 7) };
+    if (n(dayField) && weekdayField === '*') return { mode: 'month', hour: hour(hourField, minuteField), day: Number(dayField) };
   }
-  return { modo: 'cron', cron: expr };
+  return { mode: 'cron', cron: expr };
 }
 
-function escribirFrecuencia(f) {
-  const [hh, mm] = String(f.hora ?? '09:00').split(':').map(Number);
-  switch (f.modo) {
-    case 'minutos':
+function writeFrequency(f) {
+  const [hh, mm] = String(f.hour ?? '09:00').split(':').map(Number);
+  switch (f.mode) {
+    case 'minutes':
       return `*/${Math.min(59, Math.max(1, Number(f.n) || 15))} * * * *`;
-    case 'hora':
-      return `${Math.min(59, Math.max(0, Number(f.minuto) || 0))} * * * *`;
-    case 'diario':
+    case 'hour':
+      return `${Math.min(59, Math.max(0, Number(f.minute) || 0))} * * * *`;
+    case 'daily':
       return `${mm} ${hh} * * *`;
-    case 'laborales':
+    case 'weekdays':
       return `${mm} ${hh} * * 1-5`;
-    case 'semana':
-      return `${mm} ${hh} * * ${(f.dias?.length ? f.dias : [1]).slice().sort().join(',')}`;
-    case 'mes':
-      return `${mm} ${hh} ${Math.min(28, Math.max(1, Number(f.dia) || 1))} * *`;
+    case 'week':
+      return `${mm} ${hh} * * ${(f.days?.length ? f.days : [1]).slice().sort().join(',')}`;
+    case 'month':
+      return `${mm} ${hh} ${Math.min(28, Math.max(1, Number(f.day) || 1))} * *`;
     default:
       return String(f.cron ?? '').trim();
   }
 }
 
-function nuevoBorrador(base = null) {
+function draftNew(base = null) {
   if (base) {
-    return { ...base, frecuencia: leerFrecuencia(base.horario) };
+    return { ...base, frequency: readFrequency(base.schedule) };
   }
-  return { id: null, nombre: '', tipo: 'recordatorio', activa: true, frecuencia: { modo: 'laborales', hora: '09:00' }, texto: '', agente: estado.coordinador, prioridad: 'normal', url: '', contiene: '', comando: estado.comandos[0]?.id ?? '' };
+  return { id: null, name: '', type: 'reminder', active: true, frequency: { mode: 'weekdays', hour: '09:00' }, text: '', agent: status.coordinator, priority: 'normal', url: '', contains: '', command: status.commands[0]?.id ?? '' };
 }
 
-function filaProgramacionCorta(p) {
+function shortJobRow(p) {
   return el(
     'li',
     {},
     el(
       'button',
-      { type: 'button', class: 'fila', style: { '--color-area': p.activa ? '#7A869A' : '#D5DCE4' }, onclick: () => abrirProgramacion(p.id) },
-      el('span', { class: 'fila-titulo' }, p.nombre),
-      el('span', { class: 'fila-meta' }, `${p.frecuencia}${p.activa ? `, próxima ${cuando(p.proxima)}` : ', en pausa'}`),
+      { type: 'button', class: 'row', style: { '--color-area': p.active ? '#7A869A' : '#D5DCE4' }, onclick: () => openJob(p.id) },
+      el('span', { class: 'row-title' }, p.name),
+      el('span', { class: 'row-meta' }, `${p.frequency}${p.active ? `, próxima ${when(p.next)}` : ', en pausa'}`),
     ),
   );
 }
 
-function filaProgramacion(p) {
-  const abierta = estado.progAbierta === p.id;
-  const tipo = TIPOS_PROG[p.tipo];
-  const ultima = p.ultima;
-  const quien = p.tipo === 'peticion' ? nombreAgente(p.agente) : p.tipo === 'recordatorio' ? null : nombreAgente(p.agente);
+function jobRow(p) {
+  const open = status.openJob === p.id;
+  const type = JOB_TYPES[p.type];
+  const last = p.last;
+  const who = p.type === 'request' ? agentName(p.agent) : p.type === 'reminder' ? null : agentName(p.agent);
   return el(
     'li',
-    { class: 'programacion', dataset: { activa: String(p.activa), ok: ultima ? String(ultima.ok) : 'nada' } },
+    { class: 'job', dataset: { active: String(p.active), ok: last ? String(last.ok) : 'none' } },
     el(
       'div',
-      { class: 'prog-cabeza' },
+      { class: 'job-head' },
       el(
         'button',
-        { type: 'button', class: 'prog-titulo', 'aria-expanded': String(abierta), onclick: () => ((estado.progAbierta = abierta ? null : p.id), pedirRender()) },
-        el('span', { class: 'fila-titulo' }, p.nombre),
-        el('span', { class: 'fila-meta' }, [`${tipo.nombre} (${tipo.nota})`, quien].filter(Boolean).join(', ')),
-        el('span', { class: 'fila-meta' }, p.activa ? `${p.frecuencia}. Próxima: ${cuando(p.proxima)}` : `${p.frecuencia}. En pausa`),
-        ultima ? el('span', { class: 'prog-ultima' }, `${ultima.ok ? 'Bien' : 'Falló'}: ${ultima.resumen} (${hace(ultima.t)})`) : null,
+        { type: 'button', class: 'job-title', 'aria-expanded': String(open), onclick: () => ((status.openJob = open ? null : p.id), askRender()) },
+        el('span', { class: 'row-title' }, p.name),
+        el('span', { class: 'row-meta' }, [`${type.name} (${type.note})`, who].filter(Boolean).join(', ')),
+        el('span', { class: 'row-meta' }, p.active ? `${p.frequency}. Próxima: ${when(p.next)}` : `${p.frequency}. En pausa`),
+        last ? el('span', { class: 'job-last' }, `${last.ok ? 'Bien' : 'Falló'}: ${last.summary} (${ago(last.t)})`) : null,
       ),
       el(
         'label',
-        { class: 'interruptor', title: p.activa ? 'Pausar' : 'Activar' },
-        el('input', { type: 'checkbox', checked: p.activa, 'aria-label': `${p.activa ? 'Pausar' : 'Activar'} «${p.nombre}»`, onchange: (e) => intentar(enviar(`/api/programaciones/${p.id}`, { activa: e.target.checked }), e.target.checked ? 'Activada' : 'En pausa') }),
+        { class: 'switch', title: p.active ? 'Pausar' : 'Activar' },
+        el('input', { type: 'checkbox', checked: p.active, 'aria-label': `${p.active ? 'Pausar' : 'Activar'} «${p.name}»`, onchange: (e) => attempt(send(`/api/jobs/${p.id}`, { active: e.target.checked }), e.target.checked ? 'Activada' : 'En pausa') }),
         el('span', { 'aria-hidden': 'true' }),
       ),
     ),
-    abierta
+    open
       ? el(
           'div',
-          { class: 'prog-detalle' },
-          p.tipo === 'peticion' || p.tipo === 'recordatorio' ? el('p', { class: 'texto-corto' }, p.texto) : null,
-          p.tipo === 'verificar' ? el('p', { class: 'texto-corto' }, p.url, p.contiene ? ` (debe contener «${p.contiene}»)` : '') : null,
-          p.tipo === 'comando' ? el('p', { class: 'texto-corto' }, estado.comandos.find((c) => c.id === p.comando)?.linea ?? p.comando) : null,
+          { class: 'job-detail' },
+          p.type === 'request' || p.type === 'reminder' ? el('p', { class: 'short-text' }, p.text) : null,
+          p.type === 'verify' ? el('p', { class: 'short-text' }, p.url, p.contains ? ` (debe contener «${p.contains}»)` : '') : null,
+          p.type === 'command' ? el('p', { class: 'short-text' }, status.commands.find((c) => c.id === p.command)?.line ?? p.command) : null,
           el(
             'div',
-            { class: 'acciones' },
-            el('button', { type: 'button', class: 'boton', disabled: p.corriendo ? true : null, onclick: () => ejecutarProgramacion(p.id) }, p.corriendo ? 'Ejecutando…' : 'Ejecutar ahora'),
-            el('button', { type: 'button', class: 'boton', onclick: () => ((estado.formulario = nuevoBorrador(p)), pedirRender()) }, 'Editar'),
-            estado.confirmarBorrado === p.id
-              ? el('button', { type: 'button', class: 'boton boton-peligro', onclick: () => borrarProgramacion(p.id) }, 'Sí, eliminar')
-              : el('button', { type: 'button', class: 'boton boton-peligro', onclick: () => ((estado.confirmarBorrado = p.id), pedirRender()) }, 'Eliminar'),
+            { class: 'actions' },
+            el('button', { type: 'button', class: 'button', disabled: p.running ? true : null, onclick: () => executeJob(p.id) }, p.running ? 'Ejecutando…' : 'Ejecutar ahora'),
+            el('button', { type: 'button', class: 'button', onclick: () => ((status.form = draftNew(p)), askRender()) }, 'Editar'),
+            status.confirmDeleted === p.id
+              ? el('button', { type: 'button', class: 'button danger-button', onclick: () => deleteJob(p.id) }, 'Sí, eliminar')
+              : el('button', { type: 'button', class: 'button danger-button', onclick: () => ((status.confirmDeleted = p.id), askRender()) }, 'Eliminar'),
           ),
-          p.historial?.length
+          p.history?.length
             ? el(
                 'ol',
-                { class: 'registro' },
-                p.historial.slice(0, 10).map((h) =>
+                { class: 'log' },
+                p.history.slice(0, 10).map((h) =>
                   el(
                     'li',
-                    { dataset: { tipo: h.ok ? 'estado' : 'aviso' } },
-                    el('time', {}, formatoHora.format(h.t)),
-                    el('span', {}, `${h.ok ? 'Bien' : 'Falló'}: ${h.resumen}${h.manual ? ' (a mano)' : ''}`, h.salida ? el('pre', { class: 'salida' }, h.salida) : null, h.tarea ? el('button', { type: 'button', class: 'enlace', onclick: () => abrirTarea(h.tarea) }, ' Ver tarea') : null),
+                    { dataset: { type: h.ok ? 'status' : 'notice' } },
+                    el('time', {}, hourFormat.format(h.t)),
+                    el('span', {}, `${h.ok ? 'Bien' : 'Falló'}: ${h.summary}${h.manual ? ' (a mano)' : ''}`, h.output ? el('pre', { class: 'output' }, h.output) : null, h.task ? el('button', { type: 'button', class: 'link', onclick: () => openTask(h.task) }, ' Ver tarea') : null),
                   ),
                 ),
               )
-            : el('p', { class: 'vacio' }, 'Todavía no se ha ejecutado.'),
+            : el('p', { class: 'empty' }, 'Todavía no se ha ejecutado.'),
         )
       : null,
   );
 }
 
-function campo(etiqueta, control, ayuda = null) {
-  return el('label', { class: 'campo' }, el('span', { class: 'campo-etiqueta' }, etiqueta), control, ayuda ? el('span', { class: 'campo-ayuda' }, ayuda) : null);
+function field(label, control, help = null) {
+  return el('label', { class: 'field' }, el('span', { class: 'field-label' }, label), control, help ? el('span', { class: 'field-help' }, help) : null);
 }
 
-function formularioProgramacion() {
-  const f = estado.formulario;
+function jobForm() {
+  const f = status.form;
   const set = (k) => (e) => {
     f[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
   };
   const setF = (k, rerender = false) => (e) => {
-    f.frecuencia[k] = e.target.value;
-    actualizarVistaPrevia();
-    if (rerender) refrescarFormulario();
+    f.frequency[k] = e.target.value;
+    updatePreviousView();
+    if (rerender) refreshForm();
   };
-  const fr = f.frecuencia;
-  const camposFrecuencia = [];
-  if (fr.modo === 'minutos') camposFrecuencia.push(campo('Cada cuántos minutos', el('input', { type: 'number', min: '1', max: '59', value: fr.n ?? 15, oninput: setF('n') })));
-  if (fr.modo === 'hora') camposFrecuencia.push(campo('En el minuto', el('input', { type: 'number', min: '0', max: '59', value: fr.minuto ?? 0, oninput: setF('minuto') })));
-  if (['diario', 'laborales', 'semana', 'mes'].includes(fr.modo)) camposFrecuencia.push(campo('A las', el('input', { type: 'time', value: fr.hora ?? '09:00', oninput: setF('hora') })));
-  if (fr.modo === 'mes') camposFrecuencia.push(campo('Día del mes', el('input', { type: 'number', min: '1', max: '28', value: fr.dia ?? 1, oninput: setF('dia') })));
-  if (fr.modo === 'semana') {
-    camposFrecuencia.push(
+  const fr = f.frequency;
+  const frequencyFields = [];
+  if (fr.mode === 'minutes') frequencyFields.push(field('Cada cuántos minutos', el('input', { type: 'number', min: '1', max: '59', value: fr.n ?? 15, oninput: setF('n') })));
+  if (fr.mode === 'hour') frequencyFields.push(field('En el minuto', el('input', { type: 'number', min: '0', max: '59', value: fr.minute ?? 0, oninput: setF('minute') })));
+  if (['daily', 'weekdays', 'week', 'month'].includes(fr.mode)) frequencyFields.push(field('A las', el('input', { type: 'time', value: fr.hour ?? '09:00', oninput: setF('hour') })));
+  if (fr.mode === 'month') frequencyFields.push(field('Día del mes', el('input', { type: 'number', min: '1', max: '28', value: fr.day ?? 1, oninput: setF('day') })));
+  if (fr.mode === 'week') {
+    frequencyFields.push(
       el(
         'fieldset',
-        { class: 'dias' },
+        { class: 'days' },
         el('legend', {}, 'Días'),
-        DIAS.map(([n, nombre]) =>
+        DAYS.map(([n, name]) =>
           el(
             'label',
             {},
             el('input', {
               type: 'checkbox',
-              checked: (fr.dias ?? []).includes(n),
+              checked: (fr.days ?? []).includes(n),
               onchange: (e) => {
-                const dias = new Set(fr.dias ?? []);
-                if (e.target.checked) dias.add(n);
-                else dias.delete(n);
-                fr.dias = [...dias];
-                actualizarVistaPrevia();
+                const days = new Set(fr.days ?? []);
+                if (e.target.checked) days.add(n);
+                else days.delete(n);
+                fr.days = [...days];
+                updatePreviousView();
               },
             }),
-            nombre,
+            name,
           ),
         ),
       ),
     );
   }
-  if (fr.modo === 'cron') camposFrecuencia.push(campo('Expresión cron', el('input', { type: 'text', value: fr.cron ?? '', placeholder: '0 9 * * 1-5', oninput: setF('cron') }), 'minuto hora día mes día-de-semana'));
+  if (fr.mode === 'cron') frequencyFields.push(field('Expresión cron', el('input', { type: 'text', value: fr.cron ?? '', placeholder: '0 9 * * 1-5', oninput: setF('cron') }), 'minuto hora día mes día-de-semana'));
 
-  const especificos = [];
-  if (f.tipo === 'peticion') {
-    especificos.push(
-      campo('Para', el('select', { onchange: set('agente') }, agentesIa().map((a) => el('option', { value: a.id, selected: a.id === f.agente ? true : null }, `${a.nombre}, ${rolCorto(a)}`)))),
-      campo('Qué debe hacer', el('textarea', { rows: '3', maxlength: '20000', oninput: set('texto') }, f.texto ?? '')),
-      campo('Prioridad', el('select', { onchange: set('prioridad') }, Object.entries(NOMBRE_PRIORIDAD).map(([v, n]) => el('option', { value: v, selected: v === f.prioridad ? true : null }, n)))),
+  const specific = [];
+  if (f.type === 'request') {
+    specific.push(
+      field('Para', el('select', { onchange: set('agent') }, aiAgents().map((a) => el('option', { value: a.id, selected: a.id === f.agent ? true : null }, `${a.name}, ${shortRole(a)}`)))),
+      field('Qué debe hacer', el('textarea', { rows: '3', maxlength: '20000', oninput: set('text') }, f.text ?? '')),
+      field('Prioridad', el('select', { onchange: set('priority') }, Object.entries(PRIORITY_NAME).map(([v, n]) => el('option', { value: v, selected: v === f.priority ? true : null }, n)))),
     );
-  } else if (f.tipo === 'recordatorio') {
-    especificos.push(campo('Texto del recordatorio', el('textarea', { rows: '2', maxlength: '2000', oninput: set('texto') }, f.texto ?? '')));
-  } else if (f.tipo === 'verificar') {
-    especificos.push(
-      campo('Dirección', el('input', { type: 'url', value: f.url ?? '', placeholder: 'https://…', oninput: set('url') })),
-      campo('Debe contener (opcional)', el('input', { type: 'text', value: f.contiene ?? '', maxlength: '200', oninput: set('contiene') }), 'Si lo pones, se revisa que ese texto aparezca en la página.'),
+  } else if (f.type === 'reminder') {
+    specific.push(field('Texto del recordatorio', el('textarea', { rows: '2', maxlength: '2000', oninput: set('text') }, f.text ?? '')));
+  } else if (f.type === 'verify') {
+    specific.push(
+      field('Dirección', el('input', { type: 'url', value: f.url ?? '', placeholder: 'https://…', oninput: set('url') })),
+      field('Debe contener (opcional)', el('input', { type: 'text', value: f.contains ?? '', maxlength: '200', oninput: set('contains') }), 'Si lo pones, se revisa que ese texto aparezca en la página.'),
     );
   } else {
-    especificos.push(
-      estado.comandos.length
-        ? campo(
+    specific.push(
+      status.commands.length
+        ? field(
             'Comando',
-            el('select', { onchange: (e) => ((f.comando = e.target.value), refrescarFormulario()) }, estado.comandos.map((c) => el('option', { value: c.id, selected: c.id === f.comando ? true : null }, c.nombre))),
+            el('select', { onchange: (e) => ((f.command = e.target.value), refreshForm()) }, status.commands.map((c) => el('option', { value: c.id, selected: c.id === f.command ? true : null }, c.name))),
             (() => {
-              const c = estado.comandos.find((x) => x.id === f.comando);
-              return c ? `${c.linea}  (en ${c.carpeta})` : '';
+              const c = status.commands.find((x) => x.id === f.command);
+              return c ? `${c.line}  (en ${c.folder})` : '';
             })(),
           )
-        : el('p', { class: 'vacio' }, 'No hay comandos en el catálogo.'),
-      el('p', { class: 'campo-ayuda' }, 'Por seguridad, los comandos solo se agregan en el archivo del equipo (equipo/equipo.json), en la sección "comandos".'),
+        : el('p', { class: 'empty' }, 'No hay comandos en el catálogo.'),
+      el('p', { class: 'field-help' }, 'Por seguridad, los comandos solo se agregan en el archivo del equipo (team/team.json), en la sección "comandos".'),
     );
   }
 
   return el(
     'form',
     {
-      class: 'formulario',
+      class: 'form',
       onsubmit: async (e) => {
         e.preventDefault();
-        await guardarProgramacion();
+        await saveJob();
       },
     },
     el('h2', {}, f.id ? 'Editar tarea programada' : 'Nueva tarea programada'),
-    campo('Nombre', el('input', { type: 'text', value: f.nombre ?? '', maxlength: '120', required: true, oninput: set('nombre') })),
-    campo(
+    field('Nombre', el('input', { type: 'text', value: f.name ?? '', maxlength: '120', required: true, oninput: set('name') })),
+    field(
       'Tipo',
       el(
         'select',
-        { onchange: (e) => ((f.tipo = e.target.value), f.tipo === 'verificar' || f.tipo === 'comando' ? (f.agente = [...estado.agentes.values()].find((a) => a.tipo === 'automata')?.id) : (f.agente = estado.coordinador), refrescarFormulario()) },
-        Object.entries(TIPOS_PROG).map(([v, t]) => el('option', { value: v, selected: v === f.tipo ? true : null }, `${t.nombre} (${t.nota})`)),
+        { onchange: (e) => ((f.type = e.target.value), f.type === 'verify' || f.type === 'command' ? (f.agent = [...status.agents.values()].find((a) => a.type === 'automaton')?.id) : (f.agent = status.coordinator), refreshForm()) },
+        Object.entries(JOB_TYPES).map(([v, t]) => el('option', { value: v, selected: v === f.type ? true : null }, `${t.name} (${t.note})`)),
       ),
     ),
-    especificos,
-    campo('Cuándo', el('select', { onchange: (e) => ((fr.modo = e.target.value), refrescarFormulario()) }, MODOS_FRECUENCIA.map(([v, n]) => el('option', { value: v, selected: v === fr.modo ? true : null }, n)))),
-    camposFrecuencia,
-    el('p', { class: 'vista-previa', id: 'vista-previa' }),
-    el('label', { class: 'casilla' }, el('input', { type: 'checkbox', checked: f.activa, onchange: set('activa') }), 'Activa'),
-    el('div', { class: 'acciones' }, el('button', { type: 'submit', class: 'boton-principal' }, 'Guardar'), el('button', { type: 'button', class: 'boton', onclick: () => ((estado.formulario = null), pedirRender()) }, 'Cancelar')),
+    specific,
+    field('Cuándo', el('select', { onchange: (e) => ((fr.mode = e.target.value), refreshForm()) }, FREQUENCY_MODES.map(([v, n]) => el('option', { value: v, selected: v === fr.mode ? true : null }, n)))),
+    frequencyFields,
+    el('p', { class: 'preview', id: 'preview' }),
+    el('label', { class: 'checkbox' }, el('input', { type: 'checkbox', checked: f.active, onchange: set('active') }), 'Activa'),
+    el('div', { class: 'actions' }, el('button', { type: 'submit', class: 'primary-button' }, 'Guardar'), el('button', { type: 'button', class: 'button', onclick: () => ((status.form = null), askRender()) }, 'Cancelar')),
   );
 }
 
-function textoFrecuencia(f) {
-  const h = f.hora ?? '09:00';
-  switch (f.modo) {
-    case 'minutos':
+function frequencyText(f) {
+  const h = f.hour ?? '09:00';
+  switch (f.mode) {
+    case 'minutes':
       return `Cada ${f.n ?? 15} minutos`;
-    case 'hora':
-      return `Cada hora, en el minuto ${f.minuto ?? 0}`;
-    case 'diario':
+    case 'hour':
+      return `Cada hora, en el minuto ${f.minute ?? 0}`;
+    case 'daily':
       return `Todos los días a las ${h}`;
-    case 'laborales':
+    case 'weekdays':
       return `De lunes a viernes a las ${h}`;
-    case 'semana':
-      return (f.dias ?? []).length ? `${DIAS.filter(([n]) => f.dias.includes(n)).map(([, d]) => d).join(', ')} a las ${h}` : null;
-    case 'mes':
-      return `El día ${f.dia ?? 1} de cada mes a las ${h}`;
+    case 'week':
+      return (f.days ?? []).length ? `${DAYS.filter(([n]) => f.days.includes(n)).map(([, d]) => d).join(', ')} a las ${h}` : null;
+    case 'month':
+      return `El día ${f.day ?? 1} de cada mes a las ${h}`;
     default:
       return `Cron: ${f.cron || '(vacío)'}`;
   }
 }
 
-function actualizarVistaPrevia() {
-  const nodo = $('#vista-previa');
-  if (!nodo || !estado.formulario) return;
-  const texto = textoFrecuencia(estado.formulario.frecuencia);
-  nodo.textContent = texto ?? 'Marca al menos un día de la semana.';
-  nodo.dataset.falta = String(!texto);
+function updatePreviousView() {
+  const node = $('#preview');
+  if (!node || !status.form) return;
+  const text = frequencyText(status.form.frequency);
+  node.textContent = text ?? 'Marca al menos un día de la semana.';
+  node.dataset.missing = String(!text);
 }
 
-function refrescarFormulario() {
-  $('#vista-agenda').replaceChildren(vistaAgenda());
-  actualizarVistaPrevia();
+function refreshForm() {
+  $('#view-scheduler').replaceChildren(schedulerView());
+  updatePreviousView();
 }
 
-function vistaAgenda() {
-  if (estado.formulario) {
-    const nodo = el('div', { class: 'detalle' }, formularioProgramacion());
-    queueMicrotask(actualizarVistaPrevia);
-    return nodo;
+function schedulerView() {
+  if (status.form) {
+    const node = el('div', { class: 'detail' }, jobForm());
+    queueMicrotask(updatePreviousView);
+    return node;
   }
-  const lista = [...estado.programaciones.values()].sort((a, b) => Number(b.activa) - Number(a.activa) || (a.proxima ?? Infinity) - (b.proxima ?? Infinity));
+  const list = [...status.jobs.values()].sort((a, b) => Number(b.active) - Number(a.active) || (a.next ?? Infinity) - (b.next ?? Infinity));
   return el(
     'div',
-    { class: 'grupo' },
-    el('div', { class: 'agenda-cabeza' }, el('h2', {}, 'Tareas programadas'), el('button', { type: 'button', class: 'boton', onclick: () => ((estado.formulario = nuevoBorrador()), pedirRender()) }, 'Nueva')),
-    el('p', { class: 'vacio' }, 'Recordatorios, revisión de webs y comandos no usan IA; los hace el autómata del equipo. Las peticiones programadas sí usan IA.'),
-    lista.length ? el('ul', { class: 'lista programaciones' }, lista.map(filaProgramacion)) : el('p', { class: 'vacio' }, 'No hay tareas programadas.'),
+    { class: 'group' },
+    el('div', { class: 'scheduler-head' }, el('h2', {}, 'Tareas programadas'), el('button', { type: 'button', class: 'button', onclick: () => ((status.form = draftNew()), askRender()) }, 'Nueva')),
+    el('p', { class: 'empty' }, 'Recordatorios, revisión de webs y comandos no usan IA; los hace el autómata del equipo. Las peticiones programadas sí usan IA.'),
+    list.length ? el('ul', { class: 'list jobs' }, list.map(jobRow)) : el('p', { class: 'empty' }, 'No hay tareas programadas.'),
   );
 }
 
-async function guardarProgramacion() {
-  const f = estado.formulario;
-  const cuerpo = { nombre: f.nombre, tipo: f.tipo, horario: escribirFrecuencia(f.frecuencia), activa: f.activa };
-  if (f.tipo === 'peticion') Object.assign(cuerpo, { agente: f.agente, texto: f.texto, prioridad: f.prioridad });
-  if (f.tipo === 'recordatorio') cuerpo.texto = f.texto;
-  if (f.tipo === 'verificar') Object.assign(cuerpo, { url: f.url, contiene: f.contiene, agente: f.agente });
-  if (f.tipo === 'comando') Object.assign(cuerpo, { comando: f.comando, agente: f.agente });
-  const r = await intentar(enviar(f.id ? `/api/programaciones/${f.id}` : '/api/programaciones', cuerpo), f.id ? 'Cambios guardados' : 'Tarea programada creada');
+async function saveJob() {
+  const f = status.form;
+  const body = { name: f.name, type: f.type, schedule: writeFrequency(f.frequency), active: f.active };
+  if (f.type === 'request') Object.assign(body, { agent: f.agent, text: f.text, priority: f.priority });
+  if (f.type === 'reminder') body.text = f.text;
+  if (f.type === 'verify') Object.assign(body, { url: f.url, contains: f.contains, agent: f.agent });
+  if (f.type === 'command') Object.assign(body, { command: f.command, agent: f.agent });
+  const r = await attempt(send(f.id ? `/api/jobs/${f.id}` : '/api/jobs', body), f.id ? 'Cambios guardados' : 'Tarea programada creada');
   if (r) {
-    estado.formulario = null;
-    estado.progAbierta = r.id;
-    pedirRender();
+    status.form = null;
+    status.openJob = r.id;
+    askRender();
   }
 }
 
-function ejecutarProgramacion(id) {
-  intentar(enviar(`/api/programaciones/${id}/ejecutar`), 'Ejecutando');
+function executeJob(id) {
+  attempt(send(`/api/jobs/${id}/execute`), 'Ejecutando');
 }
 
-async function borrarProgramacion(id) {
-  estado.confirmarBorrado = null;
-  await intentar(enviar(`/api/programaciones/${id}/eliminar`), 'Tarea programada eliminada');
+async function deleteJob(id) {
+  status.confirmDeleted = null;
+  await attempt(send(`/api/jobs/${id}/remove`), 'Tarea programada eliminada');
 }
 
-function abrirProgramacion(id) {
-  estado.pestana = 'agenda';
-  estado.formulario = null;
-  estado.progAbierta = id;
-  pedirRender();
+function openJob(id) {
+  status.tab = 'scheduler';
+  status.form = null;
+  status.openJob = id;
+  askRender();
 }
 
-// ------------------------------------------------------------------ actividad y modo texto
+// ------------------------------------------------------------------ activity and text mode
 
-function informeDeHoy() {
-  const medianoche = new Date().setHours(0, 0, 0, 0);
-  const filas = [...estado.areas.values()].map((area) => {
-    const agentes = [...estado.agentes.values()].filter((a) => a.area === area.id);
-    const ids = new Set(agentes.map((a) => a.id));
-    const tareas = [...estado.tareas.values()].filter((t) => ids.has(t.agente) && t.tipo !== 'cadena' && (t.terminada ?? Date.now()) >= medianoche);
+function todayReport() {
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const rows = [...status.areas.values()].map((area) => {
+    const agents = [...status.agents.values()].filter((a) => a.area === area.id);
+    const ids = new Set(agents.map((a) => a.id));
+    const tasks = [...status.tasks.values()].filter((t) => ids.has(t.agent) && t.type !== 'chain' && (t.finished ?? Date.now()) >= midnight);
     return {
       area,
-      activos: agentes.filter((a) => a.estado === 'trabajando').length,
-      total: agentes.length,
-      hechas: tareas.filter((t) => t.estado === 'hecha' && t.tipo !== 'consolidacion').length,
-      fallas: tareas.filter((t) => t.estado === 'fallida').length,
-      trabajo: tareas.reduce((s, t) => s + tiempos(t).trabajo, 0),
-      costo: tareas.reduce((s, t) => s + (t.costo_usd ?? 0), 0),
+      active: agents.filter((a) => a.status === 'working').length,
+      total: agents.length,
+      done: tasks.filter((t) => t.status === 'done' && t.type !== 'consolidation').length,
+      failures: tasks.filter((t) => t.status === 'failed').length,
+      work: tasks.reduce((s, t) => s + times(t).work, 0),
+      cost: tasks.reduce((s, t) => s + (t.cost_usd ?? 0), 0),
     };
   });
-  const hayCosto = filas.some((f) => f.costo > 0);
+  const hasCost = rows.some((f) => f.cost > 0);
   return el(
     'table',
-    { class: 'informe' },
+    { class: 'report' },
     el('caption', {}, 'Hoy, por área'),
-    el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Área'), el('th', { scope: 'col' }, 'Activos'), el('th', { scope: 'col' }, 'Hechas'), el('th', { scope: 'col' }, 'Fallas'), el('th', { scope: 'col' }, 'Trabajo'), hayCosto ? el('th', { scope: 'col', title: 'Equivalente en la API; con tu plan no se cobra.' }, 'Uso (≈ US$)') : null)),
+    el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Área'), el('th', { scope: 'col' }, 'Activos'), el('th', { scope: 'col' }, 'Hechas'), el('th', { scope: 'col' }, 'Fallas'), el('th', { scope: 'col' }, 'Trabajo'), hasCost ? el('th', { scope: 'col', title: 'Equivalente en la API; con tu plan no se cobra.' }, 'Uso (≈ US$)') : null)),
     el(
       'tbody',
       {},
-      filas.map((f) => el('tr', {}, el('th', { scope: 'row', style: { '--color-area': f.area.color } }, f.area.nombre), el('td', {}, `${f.activos} de ${f.total}`), el('td', {}, String(f.hechas)), el('td', {}, String(f.fallas)), el('td', {}, f.trabajo ? duracion(f.trabajo) : '—'), hayCosto ? el('td', {}, f.costo ? `US$ ${f.costo.toFixed(2)}` : '—') : null)),
+      rows.map((f) => el('tr', {}, el('th', { scope: 'row', style: { '--color-area': f.area.color } }, f.area.name), el('td', {}, `${f.active} de ${f.total}`), el('td', {}, String(f.done)), el('td', {}, String(f.failures)), el('td', {}, f.work ? duration(f.work) : '—'), hasCost ? el('td', {}, f.cost ? `US$ ${f.cost.toFixed(2)}` : '—') : null)),
     ),
   );
 }
 
-// ------------------------------------------------------------------ actividad: en vivo, historial e informe
+// ------------------------------------------------------------------ activity: live, history and report
 
-const TIPOS_HITO = new Set(['delegacion', 'pregunta', 'respuesta', 'devolucion', 'aviso', 'automatica']);
-const esHito = (e) => TIPOS_HITO.has(e.tipo) || (e.tipo === 'estado' && /^(Entregada|Terminada|Aprobaste|De vuelta)/.test(e.texto));
+const MILESTONE_TYPES = new Set(['delegation', 'question', 'answer', 'return', 'notice', 'automatic']);
+const isMilestone = (e) => MILESTONE_TYPES.has(e.type) || (e.type === 'status' && /^(Entregada|Terminada|Aprobaste|De vuelta)/.test(e.text));
 
-/** Junta los pasos seguidos de un mismo agente en una misma tarea; los hitos van solos. */
-// Junta los pasos seguidos de un mismo agente en una misma tarea; los hitos
-// (recibida, repartida, pregunta, entrega, falla) quedan sueltos y resaltados.
-function gruposActividad(entradas) {
-  const grupos = [];
-  for (const e of entradas) {
-    const hito = esHito(e);
-    const ultimo = grupos.at(-1);
-    if (ultimo && !hito && !ultimo.hito && ultimo.tarea === e.tarea && ultimo.agente === e.agente) ultimo.pasos.push(e);
-    else grupos.push({ hito, tarea: e.tarea, agente: e.agente, pasos: [e] });
+/** Groups consecutive steps of the same agent on the same task; milestones stay on their own. */
+// Groups consecutive steps of the same agent on the same task; the milestones
+// (received, dispatched, question, delivery, failure) stay apart and highlighted.
+function activityGroups(entries) {
+  const groups = [];
+  for (const e of entries) {
+    const milestone = isMilestone(e);
+    const last = groups.at(-1);
+    if (last && !milestone && !last.milestone && last.task === e.task && last.agent === e.agent) last.steps.push(e);
+    else groups.push({ milestone, task: e.task, agent: e.agent, steps: [e] });
   }
-  return grupos.reverse();
+  return groups.reverse();
 }
 
-function lineaActividad(e, extra = null, { sinAgente = false, sinFolio = false } = {}) {
-  const tarea = e.tarea ? estado.tareas.get(e.tarea) : null;
-  const cuerpo = [sinAgente ? null : el('span', { class: 'quien' }, nombreAgente(e.agente)), tarea && !sinFolio ? el('span', { class: 'folio' }, tarea.folio) : null, el('span', { class: 'registro-texto' }, textoLimpio(e.texto)), extra];
-  return tarea ? el('button', { type: 'button', class: 'registro-fila', onclick: () => abrirTarea(tarea.id) }, cuerpo) : el('span', {}, cuerpo);
+function activityLine(e, extra = null, { withoutAgent = false, withoutFolio = false } = {}) {
+  const task = e.task ? status.tasks.get(e.task) : null;
+  const body = [withoutAgent ? null : el('span', { class: 'who' }, agentName(e.agent)), task && !withoutFolio ? el('span', { class: 'folio' }, task.folio) : null, el('span', { class: 'log-text' }, cleanText(e.text)), extra];
+  return task ? el('button', { type: 'button', class: 'log-row', onclick: () => openTask(task.id) }, body) : el('span', {}, body);
 }
 
-function listaActividad(grupos, opciones = {}) {
+function activityList(groups, options = {}) {
   return el(
     'ol',
-    { class: 'registro' },
-    grupos.map((g) => {
-      const ultimo = g.pasos.at(-1);
-      const hora = el('time', { datetime: new Date(ultimo.t).toISOString() }, formatoHora.format(ultimo.t));
-      if (g.pasos.length === 1) return el('li', { dataset: { tipo: ultimo.tipo, hito: String(g.hito) } }, hora, lineaActividad(ultimo, null, opciones));
-      const clave = `${g.tarea}:${g.pasos[0].t}`;
-      const tarea = estado.tareas.get(g.tarea);
+    { class: 'log' },
+    groups.map((g) => {
+      const last = g.steps.at(-1);
+      const hour = el('time', { datetime: new Date(last.t).toISOString() }, hourFormat.format(last.t));
+      if (g.steps.length === 1) return el('li', { dataset: { type: last.type, milestone: String(g.milestone) } }, hour, activityLine(last, null, options));
+      const key = `${g.task}:${g.steps[0].t}`;
+      const task = status.tasks.get(g.task);
       return el(
         'li',
-        { dataset: { tipo: 'herramienta' } },
-        hora,
-        desplegable(
-          clave,
-          { class: 'grupo-pasos' },
-          el('summary', {}, opciones.sinAgente ? null : el('span', { class: 'quien' }, nombreAgente(ultimo.agente)), tarea && !opciones.sinFolio ? el('span', { class: 'folio' }, tarea.folio) : null, el('span', { class: 'registro-texto' }, textoLimpio(ultimo.texto)), el('span', { class: 'cuenta-pasos' }, `${g.pasos.length} pasos`)),
-          el('ol', { class: 'registro pasos' }, [...g.pasos].reverse().map((p) => el('li', {}, el('time', {}, formatoHora.format(p.t)), el('span', {}, textoLimpio(p.texto))))),
+        { dataset: { type: 'tool' } },
+        hour,
+        collapsible(
+          key,
+          { class: 'group-steps' },
+          el('summary', {}, options.withoutAgent ? null : el('span', { class: 'who' }, agentName(last.agent)), task && !options.withoutFolio ? el('span', { class: 'folio' }, task.folio) : null, el('span', { class: 'log-text' }, cleanText(last.text)), el('span', { class: 'account-steps' }, `${g.steps.length} pasos`)),
+          el('ol', { class: 'log steps' }, [...g.steps].reverse().map((p) => el('li', {}, el('time', {}, hourFormat.format(p.t)), el('span', {}, cleanText(p.text))))),
         ),
       );
     }),
   );
 }
 
-const AGRUPAR = [
-  ['peticion', 'Por petición'],
-  ['agente', 'Por agente'],
-  ['tiempo', 'Seguido'],
+const GROUP = [
+  ['request', 'Por petición'],
+  ['agent', 'Por agente'],
+  ['time', 'Seguido'],
 ];
-const VISIBLES_POR_SECCION = 4;
+const VISIBLE_PER_SECTION = 4;
 
-// Cada sección de la actividad: una petición con todo lo que pasó en ella, o
-// un agente con todo lo que hizo. La más reciente va arriba.
-function seccionesActividad(entradas, modo) {
-  const mapa = new Map();
-  for (const e of entradas) {
-    const tarea = e.tarea ? estado.tareas.get(e.tarea) : null;
-    const clave = modo === 'agente' ? `a:${e.agente}` : tarea ? `t:${raizDe(tarea).id}` : 'otros';
-    if (!mapa.has(clave)) mapa.set(clave, { clave, entradas: [], raiz: modo === 'peticion' && tarea ? raizDe(tarea) : null, agente: modo === 'agente' ? e.agente : null });
-    mapa.get(clave).entradas.push(e);
+// Each section of the activity: a request with everything that happened in it, or
+// an agent with everything it did. The most recent one goes on top.
+function activitySections(entries, mode) {
+  const map = new Map();
+  for (const e of entries) {
+    const task = e.task ? status.tasks.get(e.task) : null;
+    const key = mode === 'agent' ? `a:${e.agent}` : task ? `t:${rootOf(task).id}` : 'others';
+    if (!map.has(key)) map.set(key, { key, entries: [], root: mode === 'request' && task ? rootOf(task) : null, agent: mode === 'agent' ? e.agent : null });
+    map.get(key).entries.push(e);
   }
-  return [...mapa.values()].sort((a, b) => b.entradas.at(-1).t - a.entradas.at(-1).t);
+  return [...map.values()].sort((a, b) => b.entries.at(-1).t - a.entries.at(-1).t);
 }
 
-function cabezaSeccion(s) {
-  const ultima = s.entradas.at(-1).t;
-  if (s.raiz) {
-    const f = fase(s.raiz);
+function sectionHead(s) {
+  const last = s.entries.at(-1).t;
+  if (s.root) {
+    const f = phase(s.root);
     return el(
       'button',
-      { type: 'button', class: 'seccion-cabeza', title: 'Abrir la petición', onclick: () => abrirTarea(s.raiz.id) },
-      el('span', { class: 'punto', style: { '--color-area': colorDe(s.raiz.agente) } }),
-      el('span', { class: 'seccion-titulo' }, el('span', { class: 'folio' }, s.raiz.folio), s.raiz.titulo),
-      el('span', { class: 'fila-meta' }, `${f.nombre}, ${hace(ultima)}`),
+      { type: 'button', class: 'section-head', title: 'Abrir la petición', onclick: () => openTask(s.root.id) },
+      el('span', { class: 'point', style: { '--color-area': colorOf(s.root.agent) } }),
+      el('span', { class: 'section-title' }, el('span', { class: 'folio' }, s.root.folio), s.root.title),
+      el('span', { class: 'row-meta' }, `${f.name}, ${ago(last)}`),
     );
   }
-  if (s.agente) {
-    const a = estado.agentes.get(s.agente);
+  if (s.agent) {
+    const a = status.agents.get(s.agent);
     return el(
       'button',
-      { type: 'button', class: 'seccion-cabeza', title: 'Ver la ficha del agente', onclick: () => seleccionarAgente(s.agente) },
-      el('span', { class: 'punto', style: { '--color-area': colorDe(s.agente) } }),
-      el('span', { class: 'seccion-titulo' }, nombreAgente(s.agente)),
-      el('span', { class: 'fila-meta' }, `${a ? (a.estado === 'libre' ? 'Libre' : textoDetalle(a) ?? 'Trabajando') : ''}${a ? ', ' : ''}${hace(ultima)}`),
+      { type: 'button', class: 'section-head', title: 'Ver la ficha del agente', onclick: () => selectAgent(s.agent) },
+      el('span', { class: 'point', style: { '--color-area': colorOf(s.agent) } }),
+      el('span', { class: 'section-title' }, agentName(s.agent)),
+      el('span', { class: 'row-meta' }, `${a ? (a.status === 'free' ? 'Libre' : detailText(a) ?? 'Trabajando') : ''}${a ? ', ' : ''}${ago(last)}`),
     );
   }
-  return el('div', { class: 'seccion-cabeza' }, el('span', { class: 'punto' }), el('span', { class: 'seccion-titulo' }, 'Tareas programadas y avisos'), el('span', { class: 'fila-meta' }, hace(ultima)));
+  return el('div', { class: 'section-head' }, el('span', { class: 'point' }), el('span', { class: 'section-title' }, 'Tareas programadas y avisos'), el('span', { class: 'row-meta' }, ago(last)));
 }
 
-function vistaEnVivo() {
-  const f = estado.filtroActividad;
-  const entradas = estado.actividad.filter((e) => {
-    // La respuesta final de un director ya se anuncia con la entrega de su tarea.
-    if (e.texto === 'Terminada.' && estado.tareas.get(e.tarea)?.tipo === 'consolidacion') return false;
-    if (f.area && estado.agentes.get(e.agente)?.area !== f.area) return false;
-    return !f.hitos || esHito(e);
+function liveView() {
+  const f = status.activityFilter;
+  const entries = status.activity.filter((e) => {
+    // A director's final answer is already announced with its task's delivery.
+    if (e.text === 'Terminada.' && status.tasks.get(e.task)?.type === 'consolidation') return false;
+    if (f.area && status.agents.get(e.agent)?.area !== f.area) return false;
+    return !f.milestones || isMilestone(e);
   });
-  const filtros = [
-    el('div', { class: 'subvistas', role: 'group', 'aria-label': 'Cómo agrupar' }, AGRUPAR.map(([clave, nombre]) => el('button', { type: 'button', 'aria-pressed': String(f.agrupar === clave), onclick: () => ((f.agrupar = clave), pedirRender()) }, nombre))),
+  const filters = [
+    el('div', { class: 'subviews', role: 'group', 'aria-label': 'Cómo agrupar' }, GROUP.map(([key, name]) => el('button', { type: 'button', 'aria-pressed': String(f.group === key), onclick: () => ((f.group = key), askRender()) }, name))),
     el(
       'div',
-      { class: 'filtros' },
-      el('select', { 'aria-label': 'Área', onchange: (e) => ((f.area = e.target.value), pedirRender()) }, el('option', { value: '' }, 'Todas las áreas'), [...estado.areas.values()].map((a) => el('option', { value: a.id, selected: a.id === f.area ? true : null }, a.nombre))),
-      el('label', { class: 'casilla' }, el('input', { type: 'checkbox', checked: f.hitos, onchange: (e) => ((f.hitos = e.target.checked), pedirRender()) }), 'Solo lo importante'),
+      { class: 'filters' },
+      el('select', { 'aria-label': 'Área', onchange: (e) => ((f.area = e.target.value), askRender()) }, el('option', { value: '' }, 'Todas las áreas'), [...status.areas.values()].map((a) => el('option', { value: a.id, selected: a.id === f.area ? true : null }, a.name))),
+      el('label', { class: 'checkbox' }, el('input', { type: 'checkbox', checked: f.milestones, onchange: (e) => ((f.milestones = e.target.checked), askRender()) }), 'Solo lo importante'),
     ),
   ];
-  if (!entradas.length) return [...filtros, el('p', { class: 'vacio' }, estado.actividad.length ? 'Nada con ese filtro.' : 'Aquí aparece cada paso que dan los agentes.')];
-  if (f.agrupar === 'tiempo') return [...filtros, listaActividad(gruposActividad(entradas))];
-  const opciones = f.agrupar === 'agente' ? { sinAgente: true } : { sinFolio: true };
+  if (!entries.length) return [...filters, el('p', { class: 'empty' }, status.activity.length ? 'Nada con ese filtro.' : 'Aquí aparece cada paso que dan los agentes.')];
+  if (f.group === 'time') return [...filters, activityList(activityGroups(entries))];
+  const options = f.group === 'agent' ? { withoutAgent: true } : { withoutFolio: true };
   return [
-    ...filtros,
+    ...filters,
     el(
       'ul',
-      { class: 'lista' },
-      seccionesActividad(entradas, f.agrupar).map((s) => {
-        const grupos = gruposActividad(s.entradas);
-        const abierta = estado.seccionesAbiertas.has(s.clave);
-        const resto = grupos.length - VISIBLES_POR_SECCION;
+      { class: 'list' },
+      activitySections(entries, f.group).map((s) => {
+        const groups = activityGroups(s.entries);
+        const open = status.openSections.has(s.key);
+        const rest = groups.length - VISIBLE_PER_SECTION;
         return el(
           'li',
-          { class: 'seccion-actividad' },
-          cabezaSeccion(s),
-          listaActividad(abierta ? grupos : grupos.slice(0, VISIBLES_POR_SECCION), s.clave === 'otros' ? {} : opciones),
-          resto > 0
-            ? el('button', { type: 'button', class: 'enlace seccion-mas', onclick: () => ((abierta ? estado.seccionesAbiertas.delete(s.clave) : estado.seccionesAbiertas.add(s.clave)), pedirRender()) }, abierta ? 'Ver solo lo último' : `Ver ${resto} ${resto === 1 ? 'anterior' : 'anteriores'}`)
+          { class: 'section-activity' },
+          sectionHead(s),
+          activityList(open ? groups : groups.slice(0, VISIBLE_PER_SECTION), s.key === 'others' ? {} : options),
+          rest > 0
+            ? el('button', { type: 'button', class: 'link section-more', onclick: () => ((open ? status.openSections.delete(s.key) : status.openSections.add(s.key)), askRender()) }, open ? 'Ver solo lo último' : `Ver ${rest} ${rest === 1 ? 'anterior' : 'anteriores'}`)
             : null,
         );
       }),
@@ -2705,98 +2705,98 @@ function vistaEnVivo() {
   ];
 }
 
-const ESTADO_CIERRE = (e) => (e.estado === 'hecha' ? (e.revision === 'ensayo' ? 'Ensayo' : e.revision === 'aprobada' ? 'Aprobada' : 'Por revisar') : e.estado === 'fallida' ? 'Falló' : 'Cancelada');
+const CLOSING_STATUS = (e) => (e.status === 'done' ? (e.review === 'rehearsal' ? 'Ensayo' : e.review === 'approved' ? 'Aprobada' : 'Por revisar') : e.status === 'failed' ? 'Falló' : 'Cancelada');
 
-async function abrirDelHistorial(item) {
-  if (item.archivada && !estado.tareas.has(item.id)) {
+async function openFromHistory(item) {
+  if (item.archived && !status.tasks.has(item.id)) {
     try {
-      const r = await fetch(`/api/historial/${encodeURIComponent(item.id)}`, { credentials: 'same-origin' });
+      const r = await fetch(`/api/history/${encodeURIComponent(item.id)}`, { credentials: 'same-origin' });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? 'No se pudo abrir.');
-      for (const t of await r.json()) estado.tareas.set(t.id, t);
+      for (const t of await r.json()) status.tasks.set(t.id, t);
     } catch (e) {
-      return avisar(e.message, 'error');
+      return notify(e.message, 'error');
     }
   }
-  abrirTarea(item.id);
+  openTask(item.id);
 }
 
-function listaHistorial() {
-  const h = estado.historial;
-  if (!h.cargado) return [el('p', { class: 'vacio' }, 'Cargando…')];
-  if (!h.items.length) return [el('p', { class: 'vacio' }, h.q ? 'Ninguna petición cerrada coincide con la búsqueda.' : 'Todavía no hay peticiones cerradas.')];
+function historyList() {
+  const h = status.history;
+  if (!h.loaded) return [el('p', { class: 'empty' }, 'Cargando…')];
+  if (!h.items.length) return [el('p', { class: 'empty' }, h.q ? 'Ninguna petición cerrada coincide con la búsqueda.' : 'Todavía no hay peticiones cerradas.')];
   return [
-    el('p', { class: 'vacio' }, `${h.total} ${h.total === 1 ? 'petición cerrada' : 'peticiones cerradas'}`),
+    el('p', { class: 'empty' }, `${h.total} ${h.total === 1 ? 'petición cerrada' : 'peticiones cerradas'}`),
     el(
       'ul',
-      { class: 'lista' },
+      { class: 'list' },
       h.items.map((e) =>
         el(
           'li',
           {},
           el(
             'button',
-            { type: 'button', class: 'fila', dataset: { estado: e.estado }, style: { '--color-area': colorDe(e.agente) }, onclick: () => abrirDelHistorial(e) },
-            el('span', { class: 'fila-titulo' }, el('span', { class: 'folio' }, e.folio), e.titulo),
-            el('span', { class: 'fila-meta' }, `${ESTADO_CIERRE(e)} el ${formatoFecha.format(e.terminada)} a las ${formatoHora.format(e.terminada)}, ${nombreAgente(e.agente)}${e.ronda > 1 ? `, ${e.ronda} rondas` : ''}${e.archivada ? ', archivada' : ''}`),
+            { type: 'button', class: 'row', dataset: { status: e.status }, style: { '--color-area': colorOf(e.agent) }, onclick: () => openFromHistory(e) },
+            el('span', { class: 'row-title' }, el('span', { class: 'folio' }, e.folio), e.title),
+            el('span', { class: 'row-meta' }, `${CLOSING_STATUS(e)} el ${dateFormat.format(e.finished)} a las ${hourFormat.format(e.finished)}, ${agentName(e.agent)}${e.round > 1 ? `, ${e.round} rondas` : ''}${e.archived ? ', archivada' : ''}`),
           ),
         ),
       ),
     ),
-    h.items.length < h.total ? el('div', { class: 'acciones' }, el('button', { type: 'button', class: 'boton', onclick: () => ((h.pagina += 1), cargarHistorial(false)) }, 'Ver más')) : null,
+    h.items.length < h.total ? el('div', { class: 'actions' }, el('button', { type: 'button', class: 'button', onclick: () => ((h.page += 1), loadHistory(false)) }, 'Ver más')) : null,
   ];
 }
 
-async function cargarHistorial(reiniciar = true) {
-  const h = estado.historial;
-  if (reiniciar) h.pagina = 0;
-  h.cargando = true;
+async function loadHistory(restart = true) {
+  const h = status.history;
+  if (restart) h.page = 0;
+  h.loading = true;
   try {
-    const r = await fetch(`/api/historial?q=${encodeURIComponent(h.q)}&pagina=${h.pagina}`, { credentials: 'same-origin' });
+    const r = await fetch(`/api/history?q=${encodeURIComponent(h.q)}&page=${h.page}`, { credentials: 'same-origin' });
     const d = await r.json();
-    h.items = reiniciar ? d.items : [...h.items, ...d.items];
+    h.items = restart ? d.items : [...h.items, ...d.items];
     h.total = d.total;
   } catch {
     h.items = [];
     h.total = 0;
   }
-  h.cargado = true;
-  h.cargando = false;
-  // Se actualiza solo la lista, para no perder el cursor del buscador.
-  $('#historial-lista')?.replaceChildren(...listaHistorial().filter(Boolean));
+  h.loaded = true;
+  h.loading = false;
+  // Only the list is updated, so the search box keeps its cursor.
+  $('#history-list')?.replaceChildren(...historyList().filter(Boolean));
 }
 
-let esperaBusqueda = null;
-function vistaHistorial() {
-  const h = estado.historial;
-  if (!h.cargado && !h.cargando) cargarHistorial(true);
+let searchWaiting = null;
+function historyView() {
+  const h = status.history;
+  if (!h.loaded && !h.loading) loadHistory(true);
   return [
-    el('label', { class: 'campo' }, el('span', { class: 'oculto' }, 'Buscar en el historial'), el('input', { type: 'search', placeholder: 'Buscar por folio, texto o agente', value: h.q, oninput: (e) => ((h.q = e.target.value), clearTimeout(esperaBusqueda), (esperaBusqueda = setTimeout(() => cargarHistorial(true), 250))) })),
-    el('div', { id: 'historial-lista' }, listaHistorial()),
-    el('p', { class: 'campo-ayuda' }, 'Lo cerrado hace más de 7 días pasa solo al archivo. Para archivar o eliminar una petición, ábrela y ve a Proceso.'),
+    el('label', { class: 'field' }, el('span', { class: 'hidden' }, 'Buscar en el historial'), el('input', { type: 'search', placeholder: 'Buscar por folio, texto o agente', value: h.q, oninput: (e) => ((h.q = e.target.value), clearTimeout(searchWaiting), (searchWaiting = setTimeout(() => loadHistory(true), 250))) })),
+    el('div', { id: 'history-list' }, historyList()),
+    el('p', { class: 'field-help' }, 'Lo cerrado hace más de 7 días pasa solo al archivo. Para archivar o eliminar una petición, ábrela y ve a Proceso.'),
   ];
 }
 
-function vistaActividad() {
-  const vistas = [
-    ['vivo', 'En vivo'],
-    ['historial', 'Historial'],
-    ['hoy', 'Hoy'],
+function activityView() {
+  const views = [
+    ['live', 'En vivo'],
+    ['history', 'Historial'],
+    ['today', 'Hoy'],
   ];
-  const v = estado.vistaActividad;
+  const v = status.activityView;
   return el(
     'div',
-    { class: 'detalle' },
-    el('div', { class: 'subvistas primera', role: 'group', 'aria-label': 'Qué ver' }, vistas.map(([clave, nombre]) => el('button', { type: 'button', 'aria-pressed': String(v === clave), onclick: () => ((estado.vistaActividad = clave), pedirRender()) }, nombre))),
-    v === 'historial' ? vistaHistorial() : v === 'hoy' ? informeDeHoy() : vistaEnVivo(),
+    { class: 'detail' },
+    el('div', { class: 'subviews first', role: 'group', 'aria-label': 'Qué ver' }, views.map(([key, name]) => el('button', { type: 'button', 'aria-pressed': String(v === key), onclick: () => ((status.activityView = key), askRender()) }, name))),
+    v === 'history' ? historyView() : v === 'today' ? todayReport() : liveView(),
   );
 }
 
-function vistaTexto() {
-  const secciones = [];
-  for (const area of estado.areas.values()) {
-    const agentes = [...estado.agentes.values()].filter((a) => a.area === area.id);
-    secciones.push(
-      el('h2', { style: { '--color-area': area.color } }, area.nombre),
+function textView() {
+  const sections = [];
+  for (const area of status.areas.values()) {
+    const agents = [...status.agents.values()].filter((a) => a.area === area.id);
+    sections.push(
+      el('h2', { style: { '--color-area': area.color } }, area.name),
       el(
         'table',
         {},
@@ -2804,671 +2804,671 @@ function vistaTexto() {
         el(
           'tbody',
           {},
-          agentes.map((a) => {
-            const t = a.tarea ? estado.tareas.get(a.tarea) : null;
+          agents.map((a) => {
+            const t = a.task ? status.tasks.get(a.task) : null;
             return el(
               'tr',
               {},
-              el('td', {}, el('button', { type: 'button', class: 'enlace', onclick: () => seleccionarAgente(a.id) }, a.nombre), el('br'), el('span', { class: 'sutil' }, a.rol)),
-              el('td', {}, a.estado === 'libre' ? 'Libre' : textoDetalle(a)),
-              el('td', {}, t ? el('button', { type: 'button', class: 'enlace', onclick: () => abrirTarea(t.id) }, t.titulo) : '—'),
-              el('td', {}, String(colaDe(a.id).length)),
+              el('td', {}, el('button', { type: 'button', class: 'link', onclick: () => selectAgent(a.id) }, a.name), el('br'), el('span', { class: 'subtle' }, a.role)),
+              el('td', {}, a.status === 'free' ? 'Libre' : detailText(a)),
+              el('td', {}, t ? el('button', { type: 'button', class: 'link', onclick: () => openTask(t.id) }, t.title) : '—'),
+              el('td', {}, String(queueOf(a.id).length)),
             );
           }),
         ),
       ),
     );
   }
-  return secciones;
+  return sections;
 }
 
-// ------------------------------------------------------------------ acciones
+// ------------------------------------------------------------------ actions
 
-async function abrirTarea(id) {
-  estado.pestana = 'tablero';
-  if (estado.tareaAbierta !== id) estado.subvista = 'respuesta';
-  estado.tareaAbierta = id;
-  estado.detalleCompleto = null;
-  pedirRender();
-  $('.panel-cuerpo').scrollTop = 0;
-  if (estado.tareas.get(id)?.archivada) return; // las archivadas ya vienen completas
+async function openTask(id) {
+  status.tab = 'board';
+  if (status.openTask !== id) status.subview = 'answer';
+  status.openTask = id;
+  status.fullDetail = null;
+  askRender();
+  $('.panel-body').scrollTop = 0;
+  if (status.tasks.get(id)?.archived) return; // archived ones already come complete
   try {
-    const r = await fetch(`/api/tareas/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
-    if (r.ok && estado.tareaAbierta === id) {
-      estado.detalleCompleto = await r.json();
-      pedirRender();
+    const r = await fetch(`/api/tasks/${encodeURIComponent(id)}`, { credentials: 'same-origin' });
+    if (r.ok && status.openTask === id) {
+      status.fullDetail = await r.json();
+      askRender();
     }
   } catch {}
 }
 
-function cerrarTarea() {
-  estado.tareaAbierta = null;
-  estado.detalleCompleto = null;
-  pedirRender();
+function closeTask() {
+  status.openTask = null;
+  status.fullDetail = null;
+  askRender();
 }
 
-function seleccionarAgente(id) {
-  if (estado.config && estado.editor?.id !== id) cerrarConfiguracion();
-  estado.agenteSeleccionado = id;
-  estado.pestana = 'agente';
-  estado.oficina?.seleccionar(id);
-  pedirRender();
+function selectAgent(id) {
+  if (status.config && status.editor?.id !== id) closeSettings();
+  status.selectedAgent = id;
+  status.tab = 'agent';
+  status.office?.select(id);
+  askRender();
 }
 
-function encargarA(id) {
-  ponerModo('peticion');
-  $('#peticion-agente').value = id;
-  actualizarDestino();
-  $('#peticion-texto').focus();
+function assignTo(id) {
+  setMode('request');
+  $('#request-agent').value = id;
+  updateTarget();
+  $('#request-text').focus();
 }
 
-function mover(id, direccion) {
-  intentar(enviar(`/api/tareas/${id}/mover`, { direccion }));
+function move(id, leadership) {
+  attempt(send(`/api/tasks/${id}/move`, { leadership }));
 }
 
-async function accionTarea(id, accion) {
-  await intentar(enviar(`/api/tareas/${encodeURIComponent(id)}/${accion}`), accion === 'cancelar' ? 'Tarea cancelada' : 'Tarea de nuevo en la fila');
+async function taskAction(id, action) {
+  await attempt(send(`/api/tasks/${encodeURIComponent(id)}/${action}`), action === 'cancel' ? 'Tarea cancelada' : 'Tarea de nuevo en la fila');
 }
 
-async function copiar(texto) {
+async function copy(text) {
   try {
-    await navigator.clipboard.writeText(texto);
-    avisar('Copiado');
+    await navigator.clipboard.writeText(text);
+    notify('Copiado');
   } catch {
-    avisar('No se pudo copiar. Selecciona el texto y cópialo a mano.', 'error');
+    notify('No se pudo copiar. Selecciona el texto y cópialo a mano.', 'error');
   }
 }
 
-// ------------------------------------------------------------------ caja de peticiones
+// ------------------------------------------------------------------ request box
 
-function opcionesAgentes(select, { incluirCoordinador = true, vacio = null } = {}) {
-  const previo = select.value;
+function agentsOptions(select, { includeCoordinator = true, empty = null } = {}) {
+  const before = select.value;
   select.replaceChildren();
-  if (vacio) select.append(el('option', { value: '' }, vacio));
-  const coord = estado.agentes.get(estado.coordinador);
-  if (coord && incluirCoordinador) select.append(el('option', { value: coord.id }, `${coord.nombre}, reparte entre todas las áreas`));
-  for (const area of estado.areas.values()) {
-    const grupo = el('optgroup', { label: area.nombre });
-    for (const a of estado.agentes.values()) {
-      if (a.area !== area.id || a.tipo === 'automata' || (incluirCoordinador && a.id === estado.coordinador)) continue;
-      grupo.append(el('option', { value: a.id }, `${a.nombre}, ${rolCorto(a)}`));
+  if (empty) select.append(el('option', { value: '' }, empty));
+  const coord = status.agents.get(status.coordinator);
+  if (coord && includeCoordinator) select.append(el('option', { value: coord.id }, `${coord.name}, reparte entre todas las áreas`));
+  for (const area of status.areas.values()) {
+    const group = el('optgroup', { label: area.name });
+    for (const a of status.agents.values()) {
+      if (a.area !== area.id || a.type === 'automaton' || (includeCoordinator && a.id === status.coordinator)) continue;
+      group.append(el('option', { value: a.id }, `${a.name}, ${shortRole(a)}`));
     }
-    if (grupo.children.length) select.append(grupo);
+    if (group.children.length) select.append(group);
   }
-  if (previo && [...select.options].some((o) => o.value === previo)) select.value = previo;
+  if (before && [...select.options].some((o) => o.value === before)) select.value = before;
 }
 
-const AYUDA_MODO = {
-  peticion: 'La recibe un agente; un director la reparte.',
-  cadena: 'Trabajan por turnos sobre un mismo documento.',
-  orden: 'Vale de inmediato para quien elijas.',
+const MODE_HELP = {
+  request: 'La recibe un agente; un director la reparte.',
+  chain: 'Trabajan por turnos sobre un mismo documento.',
+  order: 'Vale de inmediato para quien elijas.',
 };
 
-function ponerModo(modo) {
-  estado.modo = modo;
-  document.querySelectorAll('.modo').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.modo === modo)));
-  const cadena = modo === 'cadena';
-  const orden = modo === 'orden';
-  $('#cadena').hidden = !cadena;
-  $('#cadena-titulo').hidden = !cadena;
-  $('#ordenes').hidden = !orden;
-  $('#peticion-texto').hidden = orden;
-  $('#peticion-pie').hidden = orden;
-  $('#para').hidden = cadena;
-  $('#por-linea').hidden = cadena;
-  $('#ensayo-caja').hidden = modo !== 'peticion';
-  $('#adjuntos-pedido').hidden = modo !== 'peticion';
-  $('#modo-ayuda').textContent = AYUDA_MODO[modo] ?? '';
-  $('#modo-ayuda').hidden = modo === 'peticion' || !AYUDA_MODO[modo];
-  actualizarEjemplos();
-  const ejemplo = estado.ejemplos?.[0] ? `. Por ejemplo: ${estado.ejemplos[0].charAt(0).toLowerCase()}${estado.ejemplos[0].slice(1)}` : '';
-  $('#peticion-texto').placeholder = cadena ? `Qué deben lograr juntos${ejemplo}` : `Pídele algo ${v('a_la_oficina')}${ejemplo}`;
-  actualizarBotonEnviar();
-  dibujarParticipantes();
-  if (orden) llenarAlcances();
+function setMode(mode) {
+  status.mode = mode;
+  document.querySelectorAll('.mode').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+  const chain = mode === 'chain';
+  const order = mode === 'order';
+  $('#chain').hidden = !chain;
+  $('#chain-title').hidden = !chain;
+  $('#orders').hidden = !order;
+  $('#request-text').hidden = order;
+  $('#request-footer').hidden = order;
+  $('#request-for').hidden = chain;
+  $('#per-line').hidden = chain;
+  $('#rehearsal-box').hidden = mode !== 'request';
+  $('#request-attachments').hidden = mode !== 'request';
+  $('#mode-help').textContent = MODE_HELP[mode] ?? '';
+  $('#mode-help').hidden = mode === 'request' || !MODE_HELP[mode];
+  updateExamples();
+  const example = status.examples?.[0] ? `. Por ejemplo: ${status.examples[0].charAt(0).toLowerCase()}${status.examples[0].slice(1)}` : '';
+  $('#request-text').placeholder = chain ? `Qué deben lograr juntos${example}` : `Pídele algo ${v('to_the_office')}${example}`;
+  updateSendButton();
+  drawParticipants();
+  if (order) fillScopes();
 }
 
-function plegarCaja(plegada, recordar = true) {
-  const caja = $('#peticion');
-  caja.dataset.plegada = String(plegada);
-  const b = $('#peticion-plegar');
-  b.setAttribute('aria-expanded', String(!plegada));
-  const rotulo = plegada ? 'Abrir la caja de pedidos' : 'Guardar la caja de pedidos';
-  b.title = rotulo;
-  b.setAttribute('aria-label', rotulo);
-  $('#peticion-contenido').hidden = plegada;
-  if (recordar) {
+function collapseBox(collapsed, remember = true) {
+  const box = $('#request');
+  box.dataset.collapsed = String(collapsed);
+  const b = $('#request-collapse');
+  b.setAttribute('aria-expanded', String(!collapsed));
+  const sign = collapsed ? 'Abrir la caja de pedidos' : 'Guardar la caja de pedidos';
+  b.title = sign;
+  b.setAttribute('aria-label', sign);
+  $('#request-content').hidden = collapsed;
+  if (remember) {
     try {
-      localStorage.setItem('aw-caja-plegada', String(plegada));
+      localStorage.setItem('aw-box-collapsed', String(collapsed));
     } catch {}
   }
 }
 
-function llenarAlcances() {
-  const select = $('#orden-alcance');
-  const previo = select.value;
+function fillScopes() {
+  const select = $('#order-scope');
+  const before = select.value;
   select.replaceChildren(
     el('option', { value: 'oficina:' }, 'Toda la oficina'),
-    el('optgroup', { label: 'Un área' }, [...estado.areas.values()].map((a) => el('option', { value: `area:${a.id}` }, a.nombre))),
-    el('optgroup', { label: 'Un agente' }, [...estado.agentes.values()].map((a) => el('option', { value: `agente:${a.id}` }, `${a.nombre}, ${rolCorto(a)}`))),
+    el('optgroup', { label: 'Un área' }, [...status.areas.values()].map((a) => el('option', { value: `area:${a.id}` }, a.name))),
+    el('optgroup', { label: 'Un agente' }, [...status.agents.values()].map((a) => el('option', { value: `agente:${a.id}` }, `${a.name}, ${shortRole(a)}`))),
   );
-  if ([...select.options].some((o) => o.value === previo)) select.value = previo;
+  if ([...select.options].some((o) => o.value === before)) select.value = before;
 }
 
-function actualizarEjemplos() {
-  $('#ejemplos').hidden = estado.modo !== 'peticion' || Boolean($('#peticion-texto').value.trim());
+function updateExamples() {
+  $('#examples').hidden = status.mode !== 'request' || Boolean($('#request-text').value.trim());
 }
 
-function ponerPrioridad(valor) {
-  $('#peticion-prioridad').value = valor;
-  document.querySelectorAll('#prioridades button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.prioridad === valor)));
+function setPriority(value) {
+  $('#request-priority').value = value;
+  document.querySelectorAll('#priorities button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.priority === value)));
 }
 
-function actualizarDestino() {
-  $('#para-punto').style.setProperty('--color-area', colorDe($('#peticion-agente').value));
+function updateTarget() {
+  $('#for-point').style.setProperty('--color-area', colorOf($('#request-agent').value));
 }
 
-function actualizarBotonEnviar() {
-  const boton = $('#peticion-enviar');
-  if (estado.modo === 'cadena') {
-    boton.textContent = 'Iniciar cadena';
+function updateSendButton() {
+  const button = $('#request-send');
+  if (status.mode === 'chain') {
+    button.textContent = 'Iniciar cadena';
     return;
   }
-  const varias = $('#peticion-varias').checked;
-  const ensayo = $('#peticion-ensayo').checked;
-  const n = $('#peticion-texto').value.split('\n').filter((l) => l.trim()).length;
-  boton.textContent = varias && n > 1 ? (ensayo ? `Ensayar ${n} tareas` : `Crear ${n} tareas`) : ensayo ? 'Ensayar' : v('enviar');
-  $('#ensayo-caja').dataset.activo = ensayo ? 'si' : 'no';
+  const many = $('#request-many').checked;
+  const rehearsal = $('#request-rehearsal').checked;
+  const n = $('#request-text').value.split('\n').filter((l) => l.trim()).length;
+  button.textContent = many && n > 1 ? (rehearsal ? `Ensayar ${n} tareas` : `Crear ${n} tareas`) : rehearsal ? 'Ensayar' : v('send');
+  $('#rehearsal-box').dataset.active = rehearsal ? 'yes' : 'no';
 }
 
-function dibujarParticipantes() {
-  const lista = $('#participantes');
-  lista.replaceChildren(
-    ...estado.participantes.map((id, i) =>
+function drawParticipants() {
+  const list = $('#participants');
+  list.replaceChildren(
+    ...status.participants.map((id, i) =>
       el(
         'li',
-        { style: { '--color-area': colorDe(id) } },
-        el('span', {}, `${nombreAgente(id)}`),
-        el('button', { type: 'button', class: 'mini', 'aria-label': `Mover a ${nombreAgente(id)} antes`, disabled: i === 0 ? true : null, onclick: () => moverParticipante(i, -1) }, '←'),
-        el('button', { type: 'button', class: 'mini', 'aria-label': `Mover a ${nombreAgente(id)} después`, disabled: i === estado.participantes.length - 1 ? true : null, onclick: () => moverParticipante(i, 1) }, '→'),
-        el('button', { type: 'button', class: 'mini', 'aria-label': `Quitar a ${nombreAgente(id)}`, onclick: () => (estado.participantes.splice(i, 1), dibujarParticipantes()) }, '×'),
+        { style: { '--color-area': colorOf(id) } },
+        el('span', {}, `${agentName(id)}`),
+        el('button', { type: 'button', class: 'mini', 'aria-label': `Mover a ${agentName(id)} antes`, disabled: i === 0 ? true : null, onclick: () => moveParticipant(i, -1) }, '←'),
+        el('button', { type: 'button', class: 'mini', 'aria-label': `Mover a ${agentName(id)} después`, disabled: i === status.participants.length - 1 ? true : null, onclick: () => moveParticipant(i, 1) }, '→'),
+        el('button', { type: 'button', class: 'mini', 'aria-label': `Quitar a ${agentName(id)}`, onclick: () => (status.participants.splice(i, 1), drawParticipants()) }, '×'),
       ),
     ),
   );
-  const select = $('#cadena-agregar');
-  opcionesAgentes(select, { incluirCoordinador: false, vacio: estado.participantes.length ? 'Agregar otro participante…' : 'Agregar participantes en orden…' });
+  const select = $('#chain-add');
+  agentsOptions(select, { includeCoordinator: false, empty: status.participants.length ? 'Agregar otro participante…' : 'Agregar participantes en orden…' });
   select.value = '';
 }
 
-function moverParticipante(i, d) {
-  const p = estado.participantes;
+function moveParticipant(i, d) {
+  const p = status.participants;
   [p[i], p[i + d]] = [p[i + d], p[i]];
-  dibujarParticipantes();
+  drawParticipants();
 }
 
-function instalarControles() {
-  for (const p of PESTANAS) {
-    $(`#pestana-${p}`).addEventListener('click', () => {
-      estado.pestana = p;
-      if (p === 'tablero') estado.tareaAbierta = null;
-      pedirRender();
+function installControls() {
+  for (const p of TABS) {
+    $(`#tab-${p}`).addEventListener('click', () => {
+      status.tab = p;
+      if (p === 'board') status.openTask = null;
+      askRender();
     });
   }
-  $('.pestanas').addEventListener('keydown', (e) => {
+  $('.tabs').addEventListener('keydown', (e) => {
     if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-    const i = PESTANAS.indexOf(estado.pestana);
-    estado.pestana = PESTANAS[(i + (e.key === 'ArrowRight' ? 1 : PESTANAS.length - 1)) % PESTANAS.length];
-    pedirRender();
-    requestAnimationFrame(() => $(`#pestana-${estado.pestana}`).focus());
+    const i = TABS.indexOf(status.tab);
+    status.tab = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+    askRender();
+    requestAnimationFrame(() => $(`#tab-${status.tab}`).focus());
   });
 
-  document.querySelectorAll('.modo').forEach((b) =>
+  document.querySelectorAll('.mode').forEach((b) =>
     b.addEventListener('click', () => {
-      ponerModo(b.dataset.modo);
-      if ($('#peticion').dataset.plegada === 'true') plegarCaja(false);
+      setMode(b.dataset.mode);
+      if ($('#request').dataset.collapsed === 'true') collapseBox(false);
     }),
   );
-  $('#cadena-agregar').addEventListener('change', (e) => {
+  $('#chain-add').addEventListener('change', (e) => {
     if (!e.target.value) return;
-    if (estado.participantes.length >= 8) return avisar('Máximo 8 participantes.', 'error');
-    estado.participantes.push(e.target.value);
-    dibujarParticipantes();
+    if (status.participants.length >= 8) return notify('Máximo 8 participantes.', 'error');
+    status.participants.push(e.target.value);
+    drawParticipants();
   });
-  $('#peticion-varias').addEventListener('change', actualizarBotonEnviar);
-  $('#peticion-ensayo').addEventListener('change', actualizarBotonEnviar);
-  document.querySelectorAll('#prioridades button').forEach((b) => b.addEventListener('click', () => ponerPrioridad(b.dataset.prioridad)));
-  $('#prioridades').addEventListener('keydown', (e) => {
+  $('#request-many').addEventListener('change', updateSendButton);
+  $('#request-rehearsal').addEventListener('change', updateSendButton);
+  document.querySelectorAll('#priorities button').forEach((b) => b.addEventListener('click', () => setPriority(b.dataset.priority)));
+  $('#priorities').addEventListener('keydown', (e) => {
     if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-    const orden = ['baja', 'normal', 'urgente'];
-    const i = Math.min(2, Math.max(0, orden.indexOf($('#peticion-prioridad').value) + (e.key === 'ArrowRight' ? 1 : -1)));
-    ponerPrioridad(orden[i]);
-    document.querySelector(`#prioridades [data-prioridad="${orden[i]}"]`).focus();
+    const order = ['low', 'normal', 'urgent'];
+    const i = Math.min(2, Math.max(0, order.indexOf($('#request-priority').value) + (e.key === 'ArrowRight' ? 1 : -1)));
+    setPriority(order[i]);
+    document.querySelector(`#priorities [data-priority="${order[i]}"]`).focus();
   });
-  $('#peticion-agente').addEventListener('change', actualizarDestino);
-  $('#banda-reanudar').addEventListener('click', () => ordenar('reanudar'));
-  $('#banda-gasto-tope').addEventListener('click', () => abrirConfiguracion('oficina'));
-  document.querySelectorAll('.orden').forEach((b) =>
+  $('#request-agent').addEventListener('change', updateTarget);
+  $('#banner-resume').addEventListener('click', () => sendOrder('resume'));
+  $('#spend-banner-cap').addEventListener('click', () => openSettings('office'));
+  document.querySelectorAll('.order').forEach((b) =>
     b.addEventListener('click', () => {
-      const [alcance, id] = $('#orden-alcance').value.split(':');
-      // Detener interrumpe trabajo en curso: pide un segundo toque.
-      if (b.dataset.orden === 'detener' && b.dataset.confirmar !== 'si') {
-        b.dataset.confirmar = 'si';
+      const [scope, id] = $('#order-scope').value.split(':');
+      // Stop interrupts work in progress: it asks for a second tap.
+      if (b.dataset.order === 'stop' && b.dataset.confirm !== 'yes') {
+        b.dataset.confirm = 'yes';
         b.querySelector('span').textContent = 'Toca otra vez para confirmar.';
         setTimeout(() => {
-          delete b.dataset.confirmar;
+          delete b.dataset.confirm;
           b.querySelector('span').textContent = 'Se interrumpe lo que está en curso y vuelve a la fila.';
         }, 4000);
         return;
       }
-      delete b.dataset.confirmar;
-      if (b.dataset.orden === 'detener') b.querySelector('span').textContent = 'Se interrumpe lo que está en curso y vuelve a la fila.';
-      ordenar(b.dataset.orden, alcance, id || null);
+      delete b.dataset.confirm;
+      if (b.dataset.order === 'stop') b.querySelector('span').textContent = 'Se interrumpe lo que está en curso y vuelve a la fila.';
+      sendOrder(b.dataset.order, scope, id || null);
     }),
   );
-  // Los ejemplos salen del archivo del equipo (oficina.ejemplos); un clic los copia a la caja.
-  $('#ejemplos').addEventListener('click', (e) => {
+  // The examples come from the team file (office.examples); a click copies them into the box.
+  $('#examples').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    const caja = $('#peticion-texto');
-    caja.value = b.textContent;
-    caja.dispatchEvent(new Event('input'));
-    caja.focus();
+    const box = $('#request-text');
+    box.value = b.textContent;
+    box.dispatchEvent(new Event('input'));
+    box.focus();
   });
-  ponerModo('peticion');
+  setMode('request');
 
-  const form = $('#peticion');
-  const texto = $('#peticion-texto');
-  texto.addEventListener('input', () => {
-    texto.style.height = 'auto';
-    texto.style.height = `${Math.min(texto.scrollHeight, 160)}px`;
-    actualizarBotonEnviar();
-    actualizarEjemplos();
+  const form = $('#request');
+  const text = $('#request-text');
+  text.addEventListener('input', () => {
+    text.style.height = 'auto';
+    text.style.height = `${Math.min(text.scrollHeight, 160)}px`;
+    updateSendButton();
+    updateExamples();
   });
-  // Enter envía, como en un chat; Mayúsculas+Enter hace otra línea (para «Una por línea»).
-  texto.addEventListener('keydown', (e) => {
+  // Enter sends, like in a chat; Shift+Enter adds another line (for «Una por línea»).
+  text.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       form.requestSubmit();
     }
   });
-  aceptarSoltar(texto, 'pedido');
-  dibujarAdjuntosPedido();
+  acceptFlush(text, 'requested');
+  drawRequestedAttachments();
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (estado.modo === 'orden') return;
-    const adjuntos = estado.modo === 'peticion' ? listos('pedido') : [];
-    if (subiendo('pedido')) return avisar('Espera a que terminen de subir los adjuntos.', 'error');
-    const contenido = texto.value.trim() || (adjuntos.length ? 'Revisa lo que te adjunto.' : '');
-    if (!contenido) return texto.focus();
-    const prioridad = $('#peticion-prioridad').value;
-    const boton = $('#peticion-enviar');
-    boton.disabled = true;
+    if (status.mode === 'order') return;
+    const attachments = status.mode === 'request' ? ready('requested') : [];
+    if (uploading('requested')) return notify('Espera a que terminen de subir los adjuntos.', 'error');
+    const content = text.value.trim() || (attachments.length ? 'Revisa lo que te adjunto.' : '');
+    if (!content) return text.focus();
+    const priority = $('#request-priority').value;
+    const button = $('#request-send');
+    button.disabled = true;
     let r = null;
-    if (estado.modo === 'cadena') {
-      if (estado.participantes.length < 2) {
-        boton.disabled = false;
-        return avisar('Agrega al menos dos participantes, en el orden en que trabajan.', 'error');
+    if (status.mode === 'chain') {
+      if (status.participants.length < 2) {
+        button.disabled = false;
+        return notify('Agrega al menos dos participantes, en el orden en que trabajan.', 'error');
       }
-      r = await intentar(enviar('/api/cadenas', { titulo: $('#cadena-titulo').value, instrucciones: contenido, participantes: estado.participantes, prioridad }));
+      r = await attempt(send('/api/chains', { title: $('#chain-title').value, instructions: content, participants: status.participants, priority }));
       if (r) {
-        avisar(`${r.folio} recibida. Empieza ${nombreAgente(r.participantes[0])}.`);
-        abrirTarea(r.id);
-        estado.participantes = [];
-        $('#cadena-titulo').value = '';
-        dibujarParticipantes();
+        notify(`${r.folio} recibida. Empieza ${agentName(r.participants[0])}.`);
+        openTask(r.id);
+        status.participants = [];
+        $('#chain-title').value = '';
+        drawParticipants();
       }
     } else {
-      const destino = $('#peticion-agente').value;
-      const ensayo = $('#peticion-ensayo').checked;
-      const lineas = contenido.split('\n').map((l) => l.trim()).filter(Boolean);
-      if ($('#peticion-varias').checked && lineas.length > 1) {
-        r = await intentar(enviar('/api/peticiones', { textos: lineas, agente: destino, prioridad, ensayo, adjuntos }), `${lineas.length} ${ensayo ? 'ensayos' : 'tareas'} en la fila de ${nombreAgente(destino)}`);
+      const target = $('#request-agent').value;
+      const rehearsal = $('#request-rehearsal').checked;
+      const lines = content.split('\n').map((l) => l.trim()).filter(Boolean);
+      if ($('#request-many').checked && lines.length > 1) {
+        r = await attempt(send('/api/requests', { texts: lines, agent: target, priority, rehearsal, attachments }), `${lines.length} ${rehearsal ? 'ensayos' : 'tareas'} en la fila de ${agentName(target)}`);
       } else {
-        r = await intentar(enviar('/api/peticiones', { texto: contenido, agente: destino, prioridad, ensayo, adjuntos }));
+        r = await attempt(send('/api/requests', { text: content, agent: target, priority, rehearsal, attachments }));
         if (r) {
-          avisar(`${nombreAgente(r.agente)} ya tiene tu ${ensayo ? 'ensayo' : 'pedido'}.`);
-          abrirTarea(r.id);
+          notify(`${agentName(r.agent)} ya tiene tu ${rehearsal ? 'ensayo' : 'pedido'}.`);
+          openTask(r.id);
         }
       }
     }
     if (r) {
-      texto.value = '';
-      texto.style.height = 'auto';
-      if (estado.modo === 'peticion') limpiarAdjuntos('pedido');
-      $('#peticion-varias').checked = false;
-      ponerPrioridad('normal');
-      actualizarBotonEnviar();
-      actualizarEjemplos();
+      text.value = '';
+      text.style.height = 'auto';
+      if (status.mode === 'request') cleanAttachments('requested');
+      $('#request-many').checked = false;
+      setPriority('normal');
+      updateSendButton();
+      updateExamples();
     }
-    boton.disabled = false;
+    button.disabled = false;
   });
 
-  document.querySelectorAll('[data-camara]').forEach((b) =>
+  document.querySelectorAll('[data-camera]').forEach((b) =>
     b.addEventListener('click', () => {
-      const o = estado.oficina;
-      ({ 'girar-izq': () => o.girar(-1), 'girar-der': () => o.girar(1), acercar: () => o.acercar(1.2), alejar: () => o.acercar(1 / 1.2), encuadrar: () => o.encuadrar() })[b.dataset.camara]();
+      const o = status.office;
+      ({ 'rotate-left': () => o.rotate(-1), 'rotate-right': () => o.rotate(1), 'zoom-in': () => o.zoom(1.2), 'zoom-out': () => o.zoom(1 / 1.2), frame: () => o.frame() })[b.dataset.camera]();
     }),
   );
 
-  const cambiarVista = (v) => {
-    estado.vista = v;
-    $('#vista-oficina').setAttribute('aria-pressed', String(v === 'oficina'));
-    $('#vista-texto').setAttribute('aria-pressed', String(v === 'texto'));
-    $('#modo-texto').hidden = v !== 'texto';
-    $('#lienzo').hidden = v === 'texto';
-    $('.controles-camara').hidden = v === 'texto';
-    pedirRender();
+  const changeView = (v) => {
+    status.view = v;
+    $('#view-office').setAttribute('aria-pressed', String(v === 'office'));
+    $('#view-text').setAttribute('aria-pressed', String(v === 'text'));
+    $('#mode-text').hidden = v !== 'text';
+    $('#canvas').hidden = v === 'text';
+    $('.camera-controls').hidden = v === 'text';
+    askRender();
   };
-  $('#configuracion').addEventListener('click', () => (estado.config ? cerrarConfiguracion() : abrirConfiguracion(estado.config?.seccion ?? 'oficina')));
-  // Esc cierra la configuración (si no estás dentro de un selector o del recorrido).
+  $('#settings').addEventListener('click', () => (status.config ? closeSettings() : openSettings(status.config?.section ?? 'office')));
+  // Esc closes the settings (unless you are inside a picker or the tour).
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !estado.config || e.defaultPrevented) return;
-    if (selector.clave || document.querySelector('#recorrido') || document.querySelector('dialog[open]')) return;
-    cerrarConfiguracion();
+    if (e.key !== 'Escape' || !status.config || e.defaultPrevented) return;
+    if (selector.key || document.querySelector('#tour') || document.querySelector('dialog[open]')) return;
+    closeSettings();
   });
-  $('#vista-oficina').addEventListener('click', () => cambiarVista('oficina'));
-  $('#vista-texto').addEventListener('click', () => cambiarVista('texto'));
+  $('#view-office').addEventListener('click', () => changeView('office'));
+  $('#view-text').addEventListener('click', () => changeView('text'));
 
-  setInterval(pedirRender, 15_000);
-  // Relojes en vivo: solo cambia el texto, no se redibuja el panel.
+  setInterval(askRender, 15_000);
+  // Live clocks: only the text changes, the panel is not redrawn.
   setInterval(() => {
-    const ahora = Date.now();
-    document.querySelectorAll('[data-reloj]').forEach((n) => (n.textContent = `${n.dataset.prefijo ?? ''}${duracion(ahora - Number(n.dataset.reloj))}`));
+    const now = Date.now();
+    document.querySelectorAll('[data-clock]').forEach((n) => (n.textContent = `${n.dataset.prefix ?? ''}${duration(now - Number(n.dataset.clock))}`));
   }, 1000);
-  $('.panel-cuerpo').addEventListener('focusout', () => {
-    if (!renderAplazado) return;
-    renderAplazado = false;
-    setTimeout(pedirRender, 250); // deja que el clic en un botón termine antes de redibujar
+  $('.panel-body').addEventListener('focusout', () => {
+    if (!deferredRender) return;
+    deferredRender = false;
+    setTimeout(askRender, 250); // let the click on a button finish before redrawing
   });
 }
 
-// ------------------------------------------------------------------ eventos en vivo
+// ------------------------------------------------------------------ live events
 
-function conectar() {
-  const fuente = new EventSource('/api/eventos');
-  const conexion = $('#conexion');
-  fuente.addEventListener('open', () => {
-    conexion.textContent = 'Conectado';
-    conexion.dataset.estado = 'ok';
+function connect() {
+  const source = new EventSource('/api/events');
+  const connection = $('#connection');
+  source.addEventListener('open', () => {
+    connection.textContent = 'Conectado';
+    connection.dataset.status = 'ok';
   });
-  fuente.addEventListener('error', () => {
-    conexion.textContent = 'Reconectando…';
-    conexion.dataset.estado = 'caido';
+  source.addEventListener('error', () => {
+    connection.textContent = 'Reconectando…';
+    connection.dataset.status = 'down';
   });
 
-  fuente.addEventListener('inicial', (e) => {
+  source.addEventListener('initial', (e) => {
     const d = JSON.parse(e.data);
-    estado.motor = d.motor;
-    estado.motorNombre = d.motor_nombre ?? 'Claude Code';
-    estado.coordinador = d.coordinador_por_defecto;
-    estado.areas = new Map(d.areas.map((a) => [a.id, a]));
-    estado.agentes = new Map(d.agentes.map((a) => [a.id, a]));
-    estado.tareas = new Map(d.tareas.map((t) => [t.id, t]));
-    estado.programaciones = new Map((d.programaciones ?? []).map((p) => [p.id, p]));
-    estado.avisos = new Map((d.avisos ?? []).map((a) => [a.id, a]));
-    estado.comandos = d.comandos ?? [];
-    estado.pausas = d.pausas ?? estado.pausas;
-    estado.gasto = d.gasto ?? null;
-    actualizarBandaGasto();
-    $('#banda-reinicio').hidden = true;
-    if (d.reinicio) pedirReinicio();
-    if (!estado.actividad.length) {
-      estado.actividad = d.tareas
-        .flatMap((t) => t.actividad.map((a) => ({ ...a, agente: t.agente, tarea: t.id })))
+    status.engine = d.engine;
+    status.engineName = d.engine_name ?? 'Claude Code';
+    status.coordinator = d.default_coordinator;
+    status.areas = new Map(d.areas.map((a) => [a.id, a]));
+    status.agents = new Map(d.agents.map((a) => [a.id, a]));
+    status.tasks = new Map(d.tasks.map((t) => [t.id, t]));
+    status.jobs = new Map((d.jobs ?? []).map((p) => [p.id, p]));
+    status.notices = new Map((d.notices ?? []).map((a) => [a.id, a]));
+    status.commands = d.commands ?? [];
+    status.pauses = d.pauses ?? status.pauses;
+    status.spend = d.spend ?? null;
+    updateSpendBanner();
+    $('#restart-banner').hidden = true;
+    if (d.restart) askRestart();
+    if (!status.activity.length) {
+      status.activity = d.tasks
+        .flatMap((t) => t.activity.map((a) => ({ ...a, agent: t.agent, task: t.id })))
         .sort((a, b) => a.t - b.t)
         .slice(-150);
     }
-    $('#titulo-oficina').textContent = d.oficina.nombre;
-    $('#empresa').textContent = d.oficina.empresa;
-    document.title = d.oficina.empresa ? `${d.oficina.nombre} · ${d.oficina.empresa}` : d.oficina.nombre;
-    estado.ejemplos = d.oficina.ejemplos ?? [];
-    $('#ejemplos').replaceChildren(...estado.ejemplos.map((x) => el('button', { type: 'button' }, x)));
-    const motor = $('#motor');
-    motor.hidden = false;
-    motor.dataset.motor = d.motor;
-    motor.textContent = d.motor === 'simulado' ? 'Modo simulado' : estado.motorNombre;
-    motor.title = d.motor === 'simulado' ? 'Los agentes son de práctica: no usan IA.' : `Cada agente trabaja con ${estado.motorNombre} en este equipo.`;
-    opcionesAgentes($('#peticion-agente'));
-    actualizarDestino();
-    dibujarParticipantes();
-    estado.tema = d.tema ?? null;
-    if (estado.config?.probando) estado.config.probando = null;
-    if (estado.config) estado.config.miniaturas?.clear();
-    aplicarVocabulario(d.tema);
-    ponerModo(estado.modo ?? 'peticion');
-    estado.oficina.cargar(d);
-    const primeraCarga = !estado.listo;
-    estado.listo = true;
-    if (primeraCarga && !recorridoVisto()) setTimeout(abrirRecorrido, 600);
-    actualizarBanda();
-    pedirRender();
+    $('#office-title').textContent = d.office.name;
+    $('#company').textContent = d.office.company;
+    document.title = d.office.company ? `${d.office.name} · ${d.office.company}` : d.office.name;
+    status.examples = d.office.examples ?? [];
+    $('#examples').replaceChildren(...status.examples.map((x) => el('button', { type: 'button' }, x)));
+    const engine = $('#engine');
+    engine.hidden = false;
+    engine.dataset.engine = d.engine;
+    engine.textContent = d.engine === 'simulated' ? 'Modo simulado' : status.engineName;
+    engine.title = d.engine === 'simulated' ? 'Los agentes son de práctica: no usan IA.' : `Cada agente trabaja con ${status.engineName} en este equipo.`;
+    agentsOptions($('#request-agent'));
+    updateTarget();
+    drawParticipants();
+    status.theme = d.theme ?? null;
+    if (status.config?.previewing) status.config.previewing = null;
+    if (status.config) status.config.thumbnails?.clear();
+    applyVocabulary(d.theme);
+    setMode(status.mode ?? 'request');
+    status.office.load(d);
+    const firstLoad = !status.ready;
+    status.ready = true;
+    if (firstLoad && !seenTour()) setTimeout(openTour, 600);
+    updateBanner();
+    askRender();
   });
 
-  fuente.addEventListener('agente', (e) => {
+  source.addEventListener('agent', (e) => {
     const a = JSON.parse(e.data);
-    estado.agentes.set(a.id, a);
-    estado.oficina.actualizarAgente(a);
-    actualizarBanda();
-    pedirRender();
+    status.agents.set(a.id, a);
+    status.office.updateAgent(a);
+    updateBanner();
+    askRender();
   });
 
-  fuente.addEventListener('tarea', (e) => {
+  source.addEventListener('task', (e) => {
     const t = JSON.parse(e.data);
-    const previa = estado.tareas.get(t.id);
-    estado.tareas.set(t.id, t);
-    if (previa && previa.estado !== t.estado) {
-      if (t.estado === 'pregunta') {
-        avisar(`${nombreAgente(t.agente)} te hizo una pregunta.`);
-        anunciar(`${nombreAgente(t.agente)} pregunta: ${t.pregunta?.texto ?? ''}`);
+    const previous = status.tasks.get(t.id);
+    status.tasks.set(t.id, t);
+    if (previous && previous.status !== t.status) {
+      if (t.status === 'question') {
+        notify(`${agentName(t.agent)} te hizo una pregunta.`);
+        announce(`${agentName(t.agent)} pregunta: ${t.question?.text ?? ''}`);
       }
-      if (t.estado === 'fallida' && !String(t.error).startsWith('No se pudo hacer porque')) {
-        anunciar(`Falló ${t.folio}, ${t.titulo}`);
-        avisar(`Falló ${t.folio}. Está en «Necesitan tu atención».`, 'error');
+      if (t.status === 'failed' && !String(t.error).startsWith('No se pudo hacer porque')) {
+        announce(`Falló ${t.folio}, ${t.title}`);
+        notify(`Falló ${t.folio}. Está en «Necesitan tu atención».`, 'error');
       }
-      if (t.estado === 'hecha' && !t.padre) {
-        avisar(`${nombreAgente(t.agente)} te respondió: «${t.titulo}».`);
-        anunciar(`${t.folio} entregada`);
-      } else if (t.estado === 'hecha' && !['consolidacion'].includes(t.tipo)) anunciar(`${nombreAgente(t.agente)} terminó ${t.folio}`);
+      if (t.status === 'done' && !t.parent) {
+        notify(`${agentName(t.agent)} te respondió: «${t.title}».`);
+        announce(`${t.folio} entregada`);
+      } else if (t.status === 'done' && !['consolidation'].includes(t.type)) announce(`${agentName(t.agent)} terminó ${t.folio}`);
     }
-    if (estado.detalleCompleto?.id === t.id) {
-      const conocidas = estado.detalleCompleto.actividad;
-      const ultima = conocidas[conocidas.length - 1]?.t ?? 0;
-      estado.detalleCompleto = { ...estado.detalleCompleto, ...t, actividad: [...conocidas, ...t.actividad.filter((a) => a.t > ultima)] };
+    if (status.fullDetail?.id === t.id) {
+      const known = status.fullDetail.activity;
+      const last = known[known.length - 1]?.t ?? 0;
+      status.fullDetail = { ...status.fullDetail, ...t, activity: [...known, ...t.activity.filter((a) => a.t > last)] };
     }
-    pedirRender();
+    askRender();
   });
 
-  fuente.addEventListener('actividad', (e) => {
-    const { tarea, agente, entrada } = JSON.parse(e.data);
-    if (/^(Creada\.|Sesión )/.test(entrada.texto)) return; // ruido: no dice nada del trabajo
-    estado.actividad.push({ ...entrada, agente, tarea });
-    if (estado.actividad.length > 200) estado.actividad.splice(0, estado.actividad.length - 200);
-    if (entrada.tipo === 'delegacion') anunciar(`${nombreAgente(agente)}: ${entrada.texto}`);
-    if (estado.pestana === 'actividad' && estado.vistaActividad === 'vivo') pedirRender();
+  source.addEventListener('activity', (e) => {
+    const { task, agent, input } = JSON.parse(e.data);
+    if (/^(Creada\.|Sesión )/.test(input.text)) return; // noise: says nothing about the work
+    status.activity.push({ ...input, agent, task });
+    if (status.activity.length > 200) status.activity.splice(0, status.activity.length - 200);
+    if (input.type === 'delegation') announce(`${agentName(agent)}: ${input.text}`);
+    if (status.tab === 'activity' && status.activityView === 'live') askRender();
   });
 
-  fuente.addEventListener('traspaso', (e) => estado.oficina.traspaso(JSON.parse(e.data)));
-  fuente.addEventListener('borradas', (e) => {
+  source.addEventListener('handoff', (e) => status.office.handoff(JSON.parse(e.data)));
+  source.addEventListener('deleted', (e) => {
     const ids = new Set(JSON.parse(e.data).ids);
-    for (const [id, t] of estado.tareas) if (ids.has(id) || ids.has(t.raiz)) estado.tareas.delete(id);
-    estado.actividad = estado.actividad.filter((a) => !a.tarea || estado.tareas.has(a.tarea));
-    if (estado.tareaAbierta && !estado.tareas.has(estado.tareaAbierta)) {
-      estado.tareaAbierta = null;
-      estado.detalleCompleto = null;
+    for (const [id, t] of status.tasks) if (ids.has(id) || ids.has(t.root)) status.tasks.delete(id);
+    status.activity = status.activity.filter((a) => !a.task || status.tasks.has(a.task));
+    if (status.openTask && !status.tasks.has(status.openTask)) {
+      status.openTask = null;
+      status.fullDetail = null;
     }
-    if (estado.historial.cargado) cargarHistorial(true);
-    pedirRender();
+    if (status.history.loaded) loadHistory(true);
+    askRender();
   });
-  fuente.addEventListener('reinicio', () => pedirReinicio());
-  fuente.addEventListener('gasto', (e) => {
-    estado.gasto = JSON.parse(e.data);
-    actualizarBandaGasto();
-    pedirRender();
+  source.addEventListener('restart', () => askRestart());
+  source.addEventListener('spend', (e) => {
+    status.spend = JSON.parse(e.data);
+    updateSpendBanner();
+    askRender();
   });
-  fuente.addEventListener('pausas', (e) => {
-    estado.pausas = JSON.parse(e.data);
-    actualizarBanda();
-    pedirRender();
+  source.addEventListener('pauses', (e) => {
+    status.pauses = JSON.parse(e.data);
+    updateBanner();
+    askRender();
   });
 
-  fuente.addEventListener('programacion', (e) => {
+  source.addEventListener('job', (e) => {
     const p = JSON.parse(e.data);
-    estado.programaciones.set(p.id, p);
-    pedirRender();
+    status.jobs.set(p.id, p);
+    askRender();
   });
-  fuente.addEventListener('programacion-borrada', (e) => {
-    estado.programaciones.delete(JSON.parse(e.data).id);
-    pedirRender();
+  source.addEventListener('job-deleted', (e) => {
+    status.jobs.delete(JSON.parse(e.data).id);
+    askRender();
   });
-  fuente.addEventListener('aviso', (e) => {
+  source.addEventListener('notice', (e) => {
     const a = JSON.parse(e.data);
-    const nuevo = !estado.avisos.has(a.id) || (estado.avisos.get(a.id).veces !== a.veces && !a.atendido);
-    estado.avisos.set(a.id, a);
-    if (nuevo && !a.atendido) {
-      const texto = a.tipo === 'alerta' ? `Alerta: ${a.titulo}. ${a.texto}` : `Recordatorio: ${a.texto}`;
-      avisar(texto, a.tipo === 'alerta' ? 'error' : 'info');
-      anunciar(texto);
+    const updated = !status.notices.has(a.id) || (status.notices.get(a.id).times !== a.times && !a.handled);
+    status.notices.set(a.id, a);
+    if (updated && !a.handled) {
+      const text = a.type === 'alert' ? `Alerta: ${a.title}. ${a.text}` : `Recordatorio: ${a.text}`;
+      notify(text, a.type === 'alert' ? 'error' : 'info');
+      announce(text);
     }
-    pedirRender();
+    askRender();
   });
 }
 
-// ------------------------------------------------------------------ arranque
+// ------------------------------------------------------------------ start
 
-function anchoPanel() {
+function widthPanel() {
   const r = $('#panel').getBoundingClientRect();
   return window.innerWidth > 900 ? r.width + 24 : 0;
 }
-function altoInferior() {
-  const caja = $('#peticion').getBoundingClientRect().height;
-  return window.innerWidth > 900 ? caja + 24 : window.innerHeight * 0.42 + caja + 24;
+function lowerHeight() {
+  const box = $('#request').getBoundingClientRect().height;
+  return window.innerWidth > 900 ? box + 24 : window.innerHeight * 0.42 + box + 24;
 }
 
-// Lo que muestra la pantalla de la plaza: datos reales del tablero.
-function datosPlaza() {
-  const raices = [...estado.tareas.values()].filter((t) => !t.archivada && esRaiz(t));
-  const enMarcha = raices.filter((t) => !TERMINALES.has(t.estado)).length;
-  const porRevisar = raices.filter((t) => t.estado === 'hecha' && t.revision === 'pendiente').length;
-  const trabajando = [...estado.agentes.values()].filter((a) => a.estado === 'trabajando').length;
+// What the plaza screen shows: real data from the board.
+function plazaData() {
+  const roots = [...status.tasks.values()].filter((t) => !t.archived && isRoot(t));
+  const running = roots.filter((t) => !TERMINAL.has(t.status)).length;
+  const toReview = roots.filter((t) => t.status === 'done' && t.review === 'pending').length;
+  const working = [...status.agents.values()].filter((a) => a.status === 'working').length;
   return [
-    { n: enMarcha, texto: 'en marcha', color: '#8FB5FF' },
-    { n: porRevisar, texto: 'por revisar', color: porRevisar ? '#3DDC97' : '#6B7A90' },
-    { n: trabajando, texto: 'trabajando', color: '#FFD49A' },
+    { n: running, text: 'en marcha', color: '#8FB5FF' },
+    { n: toReview, text: 'por revisar', color: toReview ? '#3DDC97' : '#6B7A90' },
+    { n: working, text: 'trabajando', color: '#FFD49A' },
   ];
 }
 
-estado.oficina = new Oficina($('#lienzo'), {
-  alSeleccionar: (id) => seleccionarAgente(id),
-  margenDerecho: anchoPanel,
-  margenInferior: altoInferior,
-  datosPlaza,
+status.office = new Office($('#canvas'), {
+  onSelect: (id) => selectAgent(id),
+  rightMargin: widthPanel,
+  lowerMargin: lowerHeight,
+  plazaData,
 });
 
-// Día y noche. Sin elección guardada sigue la hora: de 19:00 a 7:00 es de noche.
-function ambienteGuardado() {
+// Day and night. With no saved choice it follows the clock: from 19:00 to 7:00 it is night.
+function savedAmbience() {
   try {
-    return localStorage.getItem('aw-ambiente');
+    return localStorage.getItem('aw-ambience');
   } catch {
     return null;
   }
 }
-function esDeNoche() {
-  const elegido = ambienteGuardado();
-  if (elegido === 'noche' || elegido === 'dia') return elegido === 'noche';
+function isNight() {
+  const chosen = savedAmbience();
+  if (chosen === 'night' || chosen === 'day') return chosen === 'night';
   const h = new Date().getHours();
   return h >= 19 || h < 7;
 }
-function aplicarAmbiente(inmediato = false) {
-  const noche = esDeNoche();
-  document.body.dataset.ambiente = noche ? 'noche' : 'dia';
-  estado.oficina.ponerNoche(noche, inmediato);
-  const b = $('#ambiente');
-  b.setAttribute('aria-pressed', String(noche));
-  const rotulo = noche ? 'Cambiar a modo día' : 'Cambiar a modo noche';
-  b.title = rotulo;
-  b.setAttribute('aria-label', rotulo);
+function applyAmbience(immediate = false) {
+  const night = isNight();
+  document.body.dataset.ambience = night ? 'night' : 'day';
+  status.office.setNight(night, immediate);
+  const b = $('#ambience');
+  b.setAttribute('aria-pressed', String(night));
+  const sign = night ? 'Cambiar a modo día' : 'Cambiar a modo noche';
+  b.title = sign;
+  b.setAttribute('aria-label', sign);
 }
-$('#ayuda').addEventListener('click', abrirRecorrido);
-$('#ambiente').addEventListener('click', () => {
+$('#help').addEventListener('click', openTour);
+$('#ambience').addEventListener('click', () => {
   try {
-    localStorage.setItem('aw-ambiente', esDeNoche() ? 'dia' : 'noche');
+    localStorage.setItem('aw-ambience', isNight() ? 'day' : 'night');
   } catch {}
-  aplicarAmbiente();
+  applyAmbience();
 });
-aplicarAmbiente(true);
-setInterval(() => ambienteGuardado() || aplicarAmbiente(), 60_000);
-window.addEventListener('resize', () => estado.oficina.encuadrar());
-instalarControles();
-// La caja de pedidos cambia de alto (modo, texto, plegada): la oficina se
-// vuelve a encuadrar en el espacio que queda y los avisos se apoyan encima.
-// Ancho del panel: se arrastra su borde izquierdo (o flechas con el foco en él).
-// Se recuerda entre visitas; doble clic vuelve al ancho de siempre.
+applyAmbience(true);
+setInterval(() => savedAmbience() || applyAmbience(), 60_000);
+window.addEventListener('resize', () => status.office.frame());
+installControls();
+// The request box changes height (mode, text, collapsed): the office is
+// reframed in the space left and the notices rest on top of it.
+// Panel width: drag its left edge (or arrows with the focus on it).
+// It is remembered between visits; a double click goes back to the usual width.
 {
-  const tirador = $('#panel-tirador');
-  const POR_DEFECTO = 392;
-  const limites = () => [340, Math.max(340, Math.min(820, Math.round(window.innerWidth * 0.62)))];
-  const poner = (ancho, guardar = true) => {
-    const [min, max] = limites();
-    const w = Math.round(Math.min(max, Math.max(min, ancho)));
-    document.documentElement.style.setProperty('--panel-ancho-usuario', `${w}px`);
-    tirador.setAttribute('aria-valuemin', String(min));
-    tirador.setAttribute('aria-valuemax', String(max));
-    tirador.setAttribute('aria-valuenow', String(w));
-    if (guardar) {
+  const grip = $('#panel-grip');
+  const DEFAULTS = 392;
+  const limits = () => [340, Math.max(340, Math.min(820, Math.round(window.innerWidth * 0.62)))];
+  const set = (width, save = true) => {
+    const [min, max] = limits();
+    const w = Math.round(Math.min(max, Math.max(min, width)));
+    document.documentElement.style.setProperty('--panel-width-user', `${w}px`);
+    grip.setAttribute('aria-valuemin', String(min));
+    grip.setAttribute('aria-valuemax', String(max));
+    grip.setAttribute('aria-valuenow', String(w));
+    if (save) {
       try {
-        localStorage.setItem('aw-panel-ancho', String(w));
+        localStorage.setItem('aw-panel-width', String(w));
       } catch {}
     }
-    estado.oficina?.reencuadrarSiIntacta();
+    status.office?.reframeIfIntact();
     return w;
   };
-  let inicial = POR_DEFECTO;
+  let initial = DEFAULTS;
   try {
-    inicial = Number(localStorage.getItem('aw-panel-ancho')) || POR_DEFECTO;
+    initial = Number(localStorage.getItem('aw-panel-width')) || DEFAULTS;
   } catch {}
-  poner(inicial, false);
-  let arrastre = null;
-  tirador.addEventListener('pointerdown', (e) => {
-    tirador.setPointerCapture(e.pointerId);
-    arrastre = { x: e.clientX, ancho: $('#panel').getBoundingClientRect().width };
-    tirador.dataset.arrastrando = 'si';
-    document.body.dataset.arrastrandoPanel = 'si';
+  set(initial, false);
+  let drag = null;
+  grip.addEventListener('pointerdown', (e) => {
+    grip.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, width: $('#panel').getBoundingClientRect().width };
+    grip.dataset.dragging = 'yes';
+    document.body.dataset.draggingPanel = 'yes';
   });
-  tirador.addEventListener('pointermove', (e) => {
-    if (arrastre) poner(arrastre.ancho + (arrastre.x - e.clientX), false);
+  grip.addEventListener('pointermove', (e) => {
+    if (drag) set(drag.width + (drag.x - e.clientX), false);
   });
-  const soltar = () => {
-    if (!arrastre) return;
-    arrastre = null;
-    delete tirador.dataset.arrastrando;
-    delete document.body.dataset.arrastrandoPanel;
-    poner($('#panel').getBoundingClientRect().width);
+  const flush = () => {
+    if (!drag) return;
+    drag = null;
+    delete grip.dataset.dragging;
+    delete document.body.dataset.draggingPanel;
+    set($('#panel').getBoundingClientRect().width);
   };
-  tirador.addEventListener('pointerup', soltar);
-  tirador.addEventListener('pointercancel', soltar);
-  tirador.addEventListener('dblclick', () => poner(POR_DEFECTO));
-  tirador.addEventListener('keydown', (e) => {
-    const ancho = $('#panel').getBoundingClientRect().width;
-    if (e.key === 'ArrowLeft') poner(ancho + 32);
-    else if (e.key === 'ArrowRight') poner(ancho - 32);
-    else if (e.key === 'Home') poner(limites()[1]);
-    else if (e.key === 'End') poner(limites()[0]);
+  grip.addEventListener('pointerup', flush);
+  grip.addEventListener('pointercancel', flush);
+  grip.addEventListener('dblclick', () => set(DEFAULTS));
+  grip.addEventListener('keydown', (e) => {
+    const width = $('#panel').getBoundingClientRect().width;
+    if (e.key === 'ArrowLeft') set(width + 32);
+    else if (e.key === 'ArrowRight') set(width - 32);
+    else if (e.key === 'Home') set(limits()[1]);
+    else if (e.key === 'End') set(limits()[0]);
     else return;
     e.preventDefault();
   });
-  window.addEventListener('resize', () => poner($('#panel').getBoundingClientRect().width, false));
+  window.addEventListener('resize', () => set($('#panel').getBoundingClientRect().width, false));
 }
 
 new ResizeObserver(() => {
-  document.documentElement.style.setProperty('--alto-caja', `${Math.round($('#peticion').getBoundingClientRect().height)}px`);
-  estado.oficina.reencuadrarSiIntacta(); // si moviste la cámara, se respeta
-}).observe($('#peticion'));
-$('#peticion-plegar').addEventListener('click', () => plegarCaja($('#peticion').dataset.plegada !== 'true'));
+  document.documentElement.style.setProperty('--box-height', `${Math.round($('#request').getBoundingClientRect().height)}px`);
+  status.office.reframeIfIntact(); // if you moved the camera, it is respected
+}).observe($('#request'));
+$('#request-collapse').addEventListener('click', () => collapseBox($('#request').dataset.collapsed !== 'true'));
 {
-  let guardada = null;
+  let saved = null;
   try {
-    guardada = localStorage.getItem('aw-caja-plegada');
+    saved = localStorage.getItem('aw-box-collapsed');
   } catch {}
-  plegarCaja(guardada === null ? window.innerWidth <= 900 : guardada === 'true', false);
+  collapseBox(saved === null ? window.innerWidth <= 900 : saved === 'true', false);
 }
-conectar();
+connect();

@@ -1,0 +1,86 @@
+{
+  "id": "headquarters",
+  "name": "Cuartel de héroes",
+  "description": "Una base táctica de acero y hormigón: patio de entrenamiento, sala de estrategia y centro de mando. Tu equipo es un escuadrón.",
+  "version": "1.0.0",
+  "author": "Agent Workspace",
+  "license": "MIT",
+  "vocabulary": {
+    "office": "cuartel",
+    "the_office": "el cuartel",
+    "to_the_office": "al cuartel",
+    "of_the_office": "del cuartel",
+    "request": "misión",
+    "requests": "misiones",
+    "new_request": "Nueva misión",
+    "send": "Enviar misión",
+    "assignment": "operación",
+    "assignments": "operaciones",
+    "delivery": "informe",
+    "agent": "agente",
+    "agents": "agentes",
+    "director": "comandante",
+    "team": "escuadrón"
+  },
+  "texts": {
+    "reception": "Acceso principal",
+    "plaza": "Patio de entrenamiento",
+    "meetings": "Sala de estrategia",
+    "servers": "Centro de mando",
+    "office": "Despacho",
+    "office_of": "Despacho de {name}"
+  },
+  "palette": {
+    "sideBase": "#5E6875",
+    "hallway": "#C9CED6",
+    "wall": "#D9DEE5",
+    "glass": "#9DB8D6",
+    "frame": "#3E4A5C",
+    "wood": "#8A929E",
+    "darkWood": "#3B4350",
+    "woodFloor": "#B7BEC8",
+    "deck": "#9AA3AF",
+    "frontDesk": "#E2E6EC",
+    "metal": "#59636F",
+    "chair": "#2A303A",
+    "offScreen": "#182029",
+    "plant": "#4C7F5E",
+    "clearPlant": "#63986F",
+    "pot": "#6B7380",
+    "concrete": "#A9B0BA",
+    "shelf": "#7C8590",
+    "sofa": "#2F3E57",
+    "warmSofa": "#B0372F",
+    "white": "#EEF1F4",
+    "rack": "#232A35",
+    "technicalFloor": "#8F99A6",
+    "stoneFloor": "#C3C8CF",
+    "grayRug": "#8B95A3",
+    "warmLight": "#FFB347",
+    "coldLight": "#7FD1FF",
+    "meetingChair": "#3A4A63"
+  },
+  "characters": {
+    "hairstyles": [
+      "short",
+      "quiff",
+      "ponytail",
+      "curly",
+      "bun"
+    ],
+    "accessories": [
+      "headphones",
+      "badge",
+      "none",
+      "headphones"
+    ],
+    "outfits": [
+      "sweater"
+    ],
+    "blazer": "#1F2733"
+  },
+  "scene": {
+    "center": "flag",
+    "style": "headquarters"
+  }
+}
