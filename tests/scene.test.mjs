@@ -31,7 +31,7 @@ test('the prompt translates the app\'s folders to the Mac and says which tools d
   for (const a of config.agents) {
     const workstation = scene.workstations.get(a.id);
     assert.ok(workstation, `${a.id} tiene puesto`);
-    assert.notEqual(workstation.type, 'footer', `${a.id} tiene un puesto de verdad, no de pie`);
+    assert.notEqual(workstation.type, 'standing', `${a.id} tiene un puesto de verdad, no de pie`);
     for (const d of scene.rest) assert.ok(hasRoute(scene.grid, workstation.seat, d), `${a.id} llega a ${d.place} (${d.x.toFixed(1)}, ${d.y.toFixed(1)})`);
   }
   }

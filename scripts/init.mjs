@@ -76,8 +76,8 @@ export function engineOf(base = {}, { engine = 'claude-code', provider = null, m
   if (engine === 'claude-code') return { ...base, type: 'claude-code' };
   const { binary, permission_mode, max_turns, ...rest } = base;
   if (engine === 'api') {
-    if (!PROVIDERS[provider]) throw new Error(`Con la API, elige el proveedor (--proveedor ${Object.keys(PROVIDERS).join('|')}).`);
-    if (!model) throw new Error('Con la API, escribe el modelo (--modelo), por ejemplo llama3.2 en Ollama o gpt-5.1 en OpenAI.');
+    if (!PROVIDERS[provider]) throw new Error(`Con la API, elige el proveedor (--provider ${Object.keys(PROVIDERS).join('|')}).`);
+    if (!model) throw new Error('Con la API, escribe el modelo (--model), por ejemplo llama3.2 en Ollama o gpt-5.1 en OpenAI.');
     return { type: 'api', provider, model, max_minutes: rest.max_minutes ?? 30 };
   }
   return { ...rest, type: engine, binary: ENGINES[engine].binary, ...(model ? { model } : {}) };
@@ -87,7 +87,7 @@ export function engineOf(base = {}, { engine = 'claude-code', provider = null, m
 export async function createTeam({ root = ROOT, type, name, person, project, again = false, engine = 'claude-code', provider = null, model = null }) {
   const target = path.join(root, 'team', 'team.json');
   const exists = await stat(target).then(() => true, () => false);
-  if (exists && !again) throw new Error('Ya tienes un equipo en team/team.json. Cámbialo desde la oficina (Configuración → Equipo) o empieza de cero con «npm run init -- --de-nuevo».');
+  if (exists && !again) throw new Error('Ya tienes un equipo en team/team.json. Cámbialo desde la oficina (Configuración → Equipo) o empieza de cero con «npm run init -- --again».');
   if (project && !(await stat(expandPath(project)).then((s) => s.isDirectory(), () => false))) throw new Error(`No existe la carpeta ${project}.`);
   const team = await teamOf(type, { name, person, project });
   team.engine = engineOf(team.engine, { engine, provider, model });

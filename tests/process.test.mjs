@@ -131,7 +131,7 @@ test('inbox: a file in pending-rehearsals becomes a rehearsal, even if it says o
   assert.deepEqual(seen, [null, 'session1']);
   assert.deepEqual(t.files, ['/tmp/guion.md'], 'solo cuenta lo que escribió, no lo que leyó');
   assert.ok(t.work_ms >= 25 && t.first_started >= t.created);
-  assert.ok(states.includes('herramienta:Write|script.md'));
+  assert.ok(states.includes('tool:Write|script.md'));
   assert.ok(t.activity.some((x) => x.text === 'Leyó brief.md') && t.activity.some((x) => x.text === 'Escribió script.md'));
 });
 

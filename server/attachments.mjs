@@ -63,6 +63,21 @@ export async function saveAttachment({ base, name, type, data }) {
   return { type: cls, path: filePath, name: clean, bytes: data.length };
 }
 
+/**
+ * The real path of a file the office saved in its attachments folder, or null.
+ * Follows symbolic links before checking, so a link placed there cannot point outside.
+ */
+export async function attachmentFile(filePath, base) {
+  try {
+    const real = await realpath(path.resolve(String(filePath ?? '')));
+    const realBase = await realpath(path.resolve(base));
+    if (!inside(real, realBase) || real === realBase) return null;
+    return (await stat(real)).isFile() ? real : null;
+  } catch {
+    return null;
+  }
+}
+
 function inside(filePath, root) {
   const r = path.relative(root, filePath);
   return r === '' || (!r.startsWith('..') && !path.isAbsolute(r));
@@ -102,11 +117,7 @@ export async function validateAttachments(list, { base, home = os.homedir() }) {
     if (a?.type !== 'image' && a?.type !== 'file') throw new AttachmentError('Adjunto de tipo desconocido.');
     const filePath = path.resolve(String(a.path ?? ''));
     if (!inside(filePath, path.resolve(base))) throw new AttachmentError('Ese archivo no se subió por la oficina.');
-    try {
-      if (!(await stat(filePath)).isFile()) throw new Error();
-    } catch {
-      throw new AttachmentError(`Ya no existe el adjunto ${path.basename(filePath)}.`);
-    }
+    if (!(await attachmentFile(filePath, base))) throw new AttachmentError(`Ya no existe el adjunto ${path.basename(filePath)}.`);
     output.push({ type: a.type, path: filePath, name: safe(a.name || path.basename(filePath)) });
   }
   return output;

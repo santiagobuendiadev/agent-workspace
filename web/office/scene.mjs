@@ -1745,7 +1745,7 @@ export function buildScene({ areas, agents, defaultCoordinator, office = { name:
   withoutDesk.forEach((a, i) => {
     const x = center.ox + 1 + (i % 6) * 1.2;
     const y = center.oy + BD - 0.6 - Math.floor(i / 6) * 0.9;
-    e.workstations.set(a.id, { seat: { x, y }, monitor: { x, y, z: 1.6 }, type: 'footer', looks: [0, -1] });
+    e.workstations.set(a.id, { seat: { x, y }, monitor: { x, y, z: 1.6 }, type: 'standing', looks: [0, -1] });
   });
 
   const grid = buildGrid(width, background, e.blocks);

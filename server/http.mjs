@@ -14,7 +14,7 @@ import { lstat, readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { UsageError } from './orchestrator.mjs';
-import { AttachmentError, MAX_ATTACHMENT, saveAttachment, listFolders, validateAttachments } from './attachments.mjs';
+import { AttachmentError, MAX_ATTACHMENT, attachmentFile, saveAttachment, listFolders, validateAttachments } from './attachments.mjs';
 
 const MAX_BODY = 64 * 1024;
 const MAX_EVENTS_CLIENTS = 12;
@@ -69,12 +69,12 @@ function createLimiter(maximum = 10, windowMs = 60_000) {
   return {
     blocked(ip) {
       const e = attempts.get(ip);
-      return Boolean(e && Date.now() - e.start < windowMs && e.account >= maximum);
+      return Boolean(e && Date.now() - e.start < windowMs && e.count >= maximum);
     },
     failure(ip) {
       const e = attempts.get(ip);
-      if (!e || Date.now() - e.start > windowMs) attempts.set(ip, { account: 1, start: Date.now() });
-      else e.account++;
+      if (!e || Date.now() - e.start > windowMs) attempts.set(ip, { count: 1, start: Date.now() });
+      else e.count++;
     },
   };
 }
@@ -265,9 +265,8 @@ export function createHttpServer({ orchestrator, scheduler = null, editor = null
     if (req.method === 'GET' && resource === 'folders' && !id) return reply(res, 200, await withAttachments(() => listFolders(query.get('path') || '')));
     // View an attachment (an image thumbnail in the conversation): only from the attachments folder.
     if (req.method === 'GET' && resource === 'attachments' && id === 'view') {
-      const filePath = path.resolve(query.get('path') ?? '');
-      const rel = path.relative(path.resolve(attachmentsBase), filePath);
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return reply(res, 404, { error: 'No existe ese adjunto.' });
+      const filePath = await attachmentFile(query.get('path') ?? '', attachmentsBase);
+      if (!filePath) return reply(res, 404, { error: 'No existe ese adjunto.' });
       const type = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.pdf': 'application/pdf' }[path.extname(filePath).toLowerCase()];
       if (!type) return reply(res, 404, { error: 'Ese adjunto no se puede mostrar.' });
       try {
@@ -332,7 +331,7 @@ export function createHttpServer({ orchestrator, scheduler = null, editor = null
         if (action === 'approve') return reply(res, 200, orch.summary(orch.approve(id)));
         if (action === 'changes') return reply(res, 200, orch.summary(orch.askChanges(id, body.text, attachments)));
         if (action === 'priority') return reply(res, 200, orch.summary(orch.changePriority(id, body.priority)));
-        if (action === 'move') return reply(res, 200, orch.summary(orch.moveInQueue(id, body.leadership === 'up' ? 'up' : 'down')));
+        if (action === 'move') return reply(res, 200, orch.summary(orch.moveInQueue(id, body.direction === 'up' ? 'up' : 'down')));
       }
       if (scheduler && resource === 'jobs') {
         if (!id) return reply(res, 201, scheduler.isPublic(scheduler.create(body)));

@@ -253,6 +253,7 @@ export class Scheduler extends EventEmitter {
       child.stderr.on('data', merge);
       const limit = setTimeout(() => {
         child.kill('SIGTERM');
+        setTimeout(() => child.kill('SIGKILL'), 5000).unref();
         end({ ok: false, summary: `Se pasó del tiempo máximo (${cmd.max_seconds} s).` });
       }, cmd.max_seconds * 1000);
       child.on('error', (e) => end({ ok: false, summary: e.code === 'ENOENT' ? `No se encontró el programa "${cmd.command[0]}".` : `No se pudo ejecutar: ${e.message}` }));

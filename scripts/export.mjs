@@ -148,8 +148,8 @@ export async function exportCopy(target, { root = ROOT, withTests = true, withGi
       const version = JSON.parse(await readFile(path.join(target, 'package.json'), 'utf8')).version;
       const c = git('commit', '-m', `Agent Workspace ${version}`);
       const signature = git('log', '-1', '--format=%an <%ae>').stdout.trim();
-      log(c.status === 0 ? `  Primer commit hecho en la rama main, a nombre de ${signature}.` : `  No se pudo hacer el commit (${(c.stderr || c.stdout).trim().split('\n')[0]}). Vuelve a exportar con --autor "Tu Nombre <correo>".`);
-      if (c.status === 0 && !author) log('  Ese nombre y correo quedan públicos en el historial. Si no son los de la cuenta donde publicas, exporta de nuevo con --autor "Tu Nombre <correo>".');
+      log(c.status === 0 ? `  Primer commit hecho en la rama main, a nombre de ${signature}.` : `  No se pudo hacer el commit (${(c.stderr || c.stdout).trim().split('\n')[0]}). Vuelve a exportar con --author "Tu Nombre <correo>".`);
+      if (c.status === 0 && !author) log('  Ese nombre y correo quedan públicos en el historial. Si no son los de la cuenta donde publicas, exporta de nuevo con --author "Tu Nombre <correo>".');
     }
   }
   return target;

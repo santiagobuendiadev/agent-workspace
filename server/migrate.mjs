@@ -82,6 +82,13 @@ function renameOutside(value, bases) {
   return value;
 }
 
+const RELATIVE_MOVES = [['manuales/', 'manuals/'], ['herramientas/', 'tools/']];
+const relativeDefinition = (a) => {
+  if (!a || typeof a.definition !== 'string') return a;
+  const hit = RELATIVE_MOVES.find(([from]) => a.definition.startsWith(from) || a.definition.startsWith(`./${from}`));
+  return hit ? { ...a, definition: a.definition.replace(hit[0], hit[1]) } : a;
+};
+
 const exists = (p) => stat(p).then(() => true, () => false);
 
 async function move(dir, from, to, report) {
@@ -160,6 +167,8 @@ export async function migrateLegacy({ root, data = null, workspaceRoot = null } 
       await writeFile(path.join(team, 'versions', `team-before-0.3-${Date.now()}.json`), before);
       report.converted.push('team/team.json');
     }
+    // A manual written as a path relative to the team folder (manuales/x.md) moved with it.
+    if (await rewriteJson(teamFile, (t) => ({ ...t, agents: Array.isArray(t.agents) ? t.agents.map(relativeDefinition) : t.agents }))) report.converted.push('team/team.json: manuales/ → manuals/');
     const work = (await readFile(teamFile, 'utf8').then(JSON.parse).catch(() => ({}))).workspace_root;
     if (typeof work === 'string' && !workspaceRoot) workspaceRoot = expand(work, path.dirname(path.dirname(teamFile)));
   }

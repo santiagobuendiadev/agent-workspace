@@ -11,6 +11,7 @@
 // they work the same for any request, rehearsal or not.
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { statusName } from './labels.mjs';
 
 // Tools that never change anything outside the session.
 const READ = new Set(['Read', 'Skill', 'ToolSearch', 'WebSearch', 'WebFetch']);
@@ -193,7 +194,7 @@ export function report(m) {
   const lines = [
     `# ${m.rehearsal ? 'Ensayo' : 'Medición'} ${m.folio}: ${m.title}`,
     '',
-    `${date}. Estado: ${m.status}.`,
+    `${date}. Estado: ${statusName(m.status)}.`,
     '',
     '## Tiempos',
     '',
@@ -276,8 +277,8 @@ export async function saveRehearsal({ folderBase, root, tasks, agentsById, now }
   for (const t of tree(root, tasks)) {
     if (!t.result && !t.error) continue;
     const name = agentsById.get(t.agent)?.name ?? t.agent;
-    const type = t.type === 'consolidation' ? '-consolidacion' : '';
-    await writeFile(path.join(folder, `${t.folio}${type}-${slug(name)}.md`), `# ${t.folio} ${t.title}\n\n${name}. Estado: ${t.status}.\n\n${t.result ?? `Error: ${t.error}`}\n`);
+    const type = t.type === 'consolidation' ? '-consolidation' : '';
+    await writeFile(path.join(folder, `${t.folio}${type}-${slug(name)}.md`), `# ${t.folio} ${t.title}\n\n${name}. Estado: ${statusName(t.status)}.\n\n${t.result ?? `Error: ${t.error}`}\n`);
   }
   const csv = path.join(base, 'metrics.csv');
   const exists = await readFile(csv, 'utf8').then(() => true, () => false);

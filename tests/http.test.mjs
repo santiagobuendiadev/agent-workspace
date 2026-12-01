@@ -142,7 +142,7 @@ test('archive the closed ones: all at once, and with approvePending also those w
   assert.equal(many.status, 201);
   const [, two, three] = JSON.parse(many.data);
   assert.equal(two.priority, 'low');
-  assert.equal((await post(`/api/tasks/${three.id}/move`, { leadership: 'up' })).status, 200);
+  assert.equal((await post(`/api/tasks/${three.id}/move`, { direction: 'up' })).status, 200);
   assert.equal((await post(`/api/tasks/${two.id}/priority`, { priority: 'urgent' })).status, 200);
   assert.equal((await post(`/api/tasks/${two.id}/priority`, { priority: 'already' })).status, 400);
 

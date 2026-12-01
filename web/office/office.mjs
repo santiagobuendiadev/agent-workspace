@@ -89,8 +89,8 @@ export function detailText(agent, long = 40) {
   if (d === 'thinking') return 'Pensando';
   if (d === 'writing') return 'Redactando';
   if (d.startsWith('auto:')) return d.slice(5);
-  if (d.startsWith('herramienta:')) {
-    const [h, object = ''] = d.slice('herramienta:'.length).split('|');
+  if (d.startsWith('tool:')) {
+    const [h, object = ''] = d.slice('tool:'.length).split('|');
     const verb = VERBS[h] ?? h.replace(/^mcp__[^_]+__/, '');
     if (!WITH_OBJECT.has(h) || !object) return verb;
     return `${verb} ${object.length > long ? `${object.slice(0, long - 1)}…` : object}`;
@@ -496,7 +496,7 @@ export class Office {
     const t = this.time + actor.phase;
     const still = this.reduceMotion;
     const point = actor.target === 'rest' ? this.scene.rest[actor.restPoint] : null;
-    const atSeat = actor.target === 'workstation' && !['console', 'footer'].includes(workstation.type) && Math.hypot(actor.x - workstation.seat.x, actor.y - workstation.seat.y) < 0.05;
+    const atSeat = actor.target === 'workstation' && !['console', 'standing'].includes(workstation.type) && Math.hypot(actor.x - workstation.seat.x, actor.y - workstation.seat.y) < 0.05;
     const seated = !actor.walking && (atSeat || Boolean(point?.seated));
     const isOnBreak = !actor.walking && Boolean(point);
 
@@ -515,7 +515,7 @@ export class Office {
     if (actor.walking) pose = 'walk';
     else if (isOnBreak) pose = 'coffee';
     else if (agent.status === 'query') pose = 'mano';
-    else if (agent.status === 'working' && atSeat) pose = d === 'thinking' ? 'think' : /^herramienta:(Read|Grep|Glob|WebSearch|WebFetch|Skill)/.test(d) ? 'read' : 'type';
+    else if (agent.status === 'working' && atSeat) pose = d === 'thinking' ? 'think' : /^tool:(Read|Grep|Glob|WebSearch|WebFetch|Skill)/.test(d) ? 'read' : 'type';
 
     const x = actor.x;
     const y = actor.y;

@@ -136,7 +136,7 @@ function announce(text) {
 
 // ------------------------------------------------------------------ theme vocabulary
 // What the theme calls things («misión» instead of «petición», «cuartel» instead of «oficina»).
-const VOCABULARY_BASE = { office: 'office', the_office: 'la oficina', to_the_office: 'a la oficina', of_the_office: 'de la oficina', request: 'petición', requests: 'requests', new_request: 'Nueva petición', send: 'Enviar petición', assignment: 'assignment', assignments: 'assignments', delivery: 'delivery', agent: 'agent', agents: 'agents', director: 'director', team: 'team' };
+const VOCABULARY_BASE = { office: 'oficina', the_office: 'la oficina', to_the_office: 'a la oficina', of_the_office: 'de la oficina', request: 'petición', requests: 'peticiones', new_request: 'Nueva petición', send: 'Enviar petición', assignment: 'encargo', assignments: 'encargos', delivery: 'entrega', agent: 'agente', agents: 'agentes', director: 'director', team: 'equipo' };
 let vocabulary = VOCABULARY_BASE;
 function v(key) {
   return vocabulary[key] ?? VOCABULARY_BASE[key] ?? key;
@@ -202,11 +202,11 @@ function updateLegend() {
   const box = $('#states-legend');
   if (!box) return;
   box.hidden = status.view === 'text';
-  const accounts = {};
-  for (const a of status.agents.values()) accounts[a.status] = (accounts[a.status] ?? 0) + 1;
-  const visible = Object.entries(OFFICE_STATES).filter(([k]) => accounts[k] || ['working', 'waiting', 'free'].includes(k));
+  const counts = {};
+  for (const a of status.agents.values()) counts[a.status] = (counts[a.status] ?? 0) + 1;
+  const visible = Object.entries(OFFICE_STATES).filter(([k]) => counts[k] || ['working', 'waiting', 'free'].includes(k));
   const highlighted = status.highlighted ?? null;
-  if (highlighted && !accounts[highlighted]) {
+  if (highlighted && !counts[highlighted]) {
     status.highlighted = null;
     status.office.highlight(null);
   }
@@ -220,8 +220,8 @@ function updateLegend() {
           dataset: { status: key },
           style: { '--color-estado': e.color },
           'aria-pressed': String(status.highlighted === key),
-          disabled: !accounts[key],
-          title: accounts[key] ? `Resaltar en la oficina a quienes están: ${e.name.toLowerCase()}` : `Nadie está: ${e.name.toLowerCase()}`,
+          disabled: !counts[key],
+          title: counts[key] ? `Resaltar en la oficina a quienes están: ${e.name.toLowerCase()}` : `Nadie está: ${e.name.toLowerCase()}`,
           onclick: () => {
             status.highlighted = status.highlighted === key ? null : key;
             status.office.highlight(status.highlighted);
@@ -229,7 +229,7 @@ function updateLegend() {
           },
         },
         el('i', { 'aria-hidden': 'true' }),
-        el('b', {}, String(accounts[key] ?? 0)),
+        el('b', {}, String(counts[key] ?? 0)),
         el('span', {}, e.name),
       ),
     ),
@@ -611,7 +611,7 @@ async function uploadFiles(key, files) {
     list.push(a);
     notifyAttachmentsChange(key);
     try {
-      const r = await fetch('/api/attachments', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': type || 'application/octet-stream', 'X-Nombre': encodeURIComponent(a.name) }, body: file });
+      const r = await fetch('/api/attachments', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': type || 'application/octet-stream', 'X-Name': encodeURIComponent(a.name) }, body: file });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.error ?? 'No se pudo subir.');
       Object.assign(a, { path: data.path, name: data.name, type: data.type, uploading: false });
@@ -964,14 +964,14 @@ function boardView() {
   const node = el('div');
   if (attention) {
     node.append(
-      el('section', { class: 'group', 'aria-label': 'Necesitan tu atención' }, el('h2', {}, el('span', {}, 'Necesitan tu atención'), el('span', { class: 'account' }, String(attention))), el('ul', { class: 'list' }, questions.map(questionCard), deliveries.length > 2 ? deliveriesGroup(deliveries) : deliveries.map(deliveryCard), failures.map(failureCard), notices.map(noticeCard))),
+      el('section', { class: 'group', 'aria-label': 'Necesitan tu atención' }, el('h2', {}, el('span', {}, 'Necesitan tu atención'), el('span', { class: 'count' }, String(attention))), el('ul', { class: 'list' }, questions.map(questionCard), deliveries.length > 2 ? deliveriesGroup(deliveries) : deliveries.map(deliveryCard), failures.map(failureCard), notices.map(noticeCard))),
     );
   }
   node.append(
     el(
       'section',
       { class: 'group', 'aria-label': 'En marcha' },
-      el('h2', {}, el('span', {}, 'En marcha'), el('span', { class: 'account' }, String(running.length))),
+      el('h2', {}, el('span', {}, 'En marcha'), el('span', { class: 'count' }, String(running.length))),
       running.length
         ? el('ul', { class: 'list' }, running.map(requestCard))
         : el('p', { class: 'empty' }, roots.length ? `No hay ${v('requests')} en curso.` : `Escribe abajo lo que necesitas. ${agentName(status.coordinator)} lo recibe, lo reparte y aquí sigues cada etapa hasta que lo apruebes.`),
@@ -982,7 +982,7 @@ function boardView() {
       el(
         'section',
         { class: 'group', 'aria-label': 'Cerradas' },
-        el('h2', {}, el('span', {}, 'Cerradas hace poco'), el('span', { class: 'account' }, String(closed.length))),
+        el('h2', {}, el('span', {}, 'Cerradas hace poco'), el('span', { class: 'count' }, String(closed.length))),
         el(
           'ul',
           { class: 'list' },
@@ -1165,7 +1165,7 @@ function deliveryBlock(text, files = [], key = null, title = 'Respuesta completa
     el('div', { class: 'msg-body' }, md(message || 'Terminé.')),
     hasDetail
       ? collapsible(
-          key && `detalle:${key}`,
+          key && `detail:${key}`,
           { class: 'delivery-detail' },
           el('summary', {}, files.length ? `Ver el detalle y ${files.length === 1 ? 'el archivo' : `los ${files.length} archivos`}` : 'Ver el detalle'),
           el('button', { type: 'button', class: 'link read-large', onclick: () => openRead({ title, text, files }) }, 'Leer en grande'),
@@ -1197,7 +1197,7 @@ function attachmentsOfMessage(attachments) {
       el(
         'li',
         { class: 'attachment', dataset: { type: a.type }, title: cleanText(a.path) },
-        a.type === 'image' ? el('a', { href: `/api/attachments/view?path=${encodeURIComponent(a.path)}`, target: '_blank', rel: 'noopener' }, el('img', { src: `/api/attachments/view?ruta=${encodeURIComponent(a.path)}`, alt: a.name, loading: 'lazy' })) : el('span', { class: 'attachment-icon', 'aria-hidden': 'true' }, a.type === 'folder' ? '▤' : '▧'),
+        a.type === 'image' ? el('a', { href: `/api/attachments/view?path=${encodeURIComponent(a.path)}`, target: '_blank', rel: 'noopener' }, el('img', { src: `/api/attachments/view?path=${encodeURIComponent(a.path)}`, alt: a.name, loading: 'lazy' })) : el('span', { class: 'attachment-icon', 'aria-hidden': 'true' }, a.type === 'folder' ? '▤' : '▧'),
         el('span', { class: 'attachment-name' }, a.type === 'folder' ? cleanText(a.path) : a.name),
       ),
     ),
@@ -1343,7 +1343,7 @@ function answerView(t, f) {
         const label = `${agentName(t.agent)}${e.many ? `, ronda ${e.round}` : ''}`;
         const key = `${t.id}:${e.round ?? 1}:${e.t}`;
         const title = `${t.folio} · respuesta de ${label}`;
-        if (!e.current) return collapsible(`vieja:${key}`, { class: 'old-delivery' }, el('summary', {}, `Respuesta anterior de ${label} (${hourFormat.format(e.t)})`), el('div', { class: 'msg', dataset: { from: 'agent' } }, deliveryBlock(e.result, [], `vieja:${key}`, title)));
+        if (!e.current) return collapsible(`old:${key}`, { class: 'old-delivery' }, el('summary', {}, `Respuesta anterior de ${label} (${hourFormat.format(e.t)})`), el('div', { class: 'msg', dataset: { from: 'agent' } }, deliveryBlock(e.result, [], `old:${key}`, title)));
         return agentBubble(t.agent, label, e.t, [
           root && f?.failed ? el('p', { class: 'failure-note' }, `Ojo: ${f.failed} ${f.failed === 1 ? 'parte no se completó' : 'partes no se completaron'}.`) : null,
           t.type === 'chain' ? el('div', { class: 'msg-body' }, md(cleanText(e.result))) : deliveryBlock(e.result, files, key, title),
@@ -1396,7 +1396,7 @@ function metricsView(t) {
       .map(([k, v]) => `${k} ${v}`)
       .join(', ') || '—';
   return [
-    el('h3', {}, el('span', {}, t.rehearsal ? 'Medición del ensayo' : 'Medición'), terminal ? null : el('span', { class: 'account' }, 'en curso')),
+    el('h3', {}, el('span', {}, t.rehearsal ? 'Medición del ensayo' : 'Medición'), terminal ? null : el('span', { class: 'count' }, 'en curso')),
     el(
       'dl',
       { class: 'metrics' },
@@ -1422,7 +1422,7 @@ function metricsView(t) {
         ),
       ),
     ),
-    t.rehearsal_folder ? el('p', { class: 'row-meta' }, `Entregas y medición: ${cleanText(t.rehearsal_folder)}. Todos los ensayos, en workspaces/ensayos/metrics.csv.`) : null,
+    t.rehearsal_folder ? el('p', { class: 'row-meta' }, `Entregas y medición: ${cleanText(t.rehearsal_folder)}. Todos los ensayos, en workspaces/rehearsals/metrics.csv.`) : null,
   ];
 }
 
@@ -1976,7 +1976,7 @@ function themeSection() {
         el(
           'label',
           { class: 'theme-card', dataset: { chosen: String(t.id === chosen) } },
-          el('input', { type: 'radius', name: 'theme-config', value: t.id, checked: t.id === chosen ? true : null, onchange: () => previewTheme(t.id) }),
+          el('input', { type: 'radio', name: 'theme-config', value: t.id, checked: t.id === chosen ? true : null, onchange: () => previewTheme(t.id) }),
           thumbnailOf(t),
           el('span', { class: 'theme-text' }, el('span', { class: 'theme-name' }, el('strong', {}, t.name), t.id === current ? el('span', { class: 'theme-in-use' }, 'En uso') : null), el('span', { class: 'field-help' }, t.description)),
         ),
@@ -2094,7 +2094,7 @@ function agentForm() {
               el(
                 'label',
                 { class: 'template' },
-                el('input', { type: 'radius', name: 'template', value: p.id, checked: d.template === p.id ? true : null, onchange: () => ((d.template = p.id), askRender(true)) }),
+                el('input', { type: 'radio', name: 'template', value: p.id, checked: d.template === p.id ? true : null, onchange: () => ((d.template = p.id), askRender(true)) }),
                 el('span', {}, el('strong', {}, p.name), el('span', { class: 'field-help' }, p.description)),
               ),
             ),
@@ -2359,7 +2359,7 @@ function jobForm() {
   };
   const setF = (k, rerender = false) => (e) => {
     f.frequency[k] = e.target.value;
-    updatePreviousView();
+    updatePreview();
     if (rerender) refreshForm();
   };
   const fr = f.frequency;
@@ -2386,7 +2386,7 @@ function jobForm() {
                 if (e.target.checked) days.add(n);
                 else days.delete(n);
                 fr.days = [...days];
-                updatePreviousView();
+                updatePreview();
               },
             }),
             name,
@@ -2475,7 +2475,7 @@ function frequencyText(f) {
   }
 }
 
-function updatePreviousView() {
+function updatePreview() {
   const node = $('#preview');
   if (!node || !status.form) return;
   const text = frequencyText(status.form.frequency);
@@ -2485,13 +2485,13 @@ function updatePreviousView() {
 
 function refreshForm() {
   $('#view-scheduler').replaceChildren(schedulerView());
-  updatePreviousView();
+  updatePreview();
 }
 
 function schedulerView() {
   if (status.form) {
     const node = el('div', { class: 'detail' }, jobForm());
-    queueMicrotask(updatePreviousView);
+    queueMicrotask(updatePreview);
     return node;
   }
   const list = [...status.jobs.values()].sort((a, b) => Number(b.active) - Number(a.active) || (a.next ?? Infinity) - (b.next ?? Infinity));
@@ -2609,7 +2609,7 @@ function activityList(groups, options = {}) {
         collapsible(
           key,
           { class: 'group-steps' },
-          el('summary', {}, options.withoutAgent ? null : el('span', { class: 'who' }, agentName(last.agent)), task && !options.withoutFolio ? el('span', { class: 'folio' }, task.folio) : null, el('span', { class: 'log-text' }, cleanText(last.text)), el('span', { class: 'account-steps' }, `${g.steps.length} pasos`)),
+          el('summary', {}, options.withoutAgent ? null : el('span', { class: 'who' }, agentName(last.agent)), task && !options.withoutFolio ? el('span', { class: 'folio' }, task.folio) : null, el('span', { class: 'log-text' }, cleanText(last.text)), el('span', { class: 'step-count' }, `${g.steps.length} pasos`)),
           el('ol', { class: 'log steps' }, [...g.steps].reverse().map((p) => el('li', {}, el('time', {}, hourFormat.format(p.t)), el('span', {}, cleanText(p.text))))),
         ),
       );
@@ -2862,8 +2862,8 @@ function assignTo(id) {
   $('#request-text').focus();
 }
 
-function move(id, leadership) {
-  attempt(send(`/api/tasks/${id}/move`, { leadership }));
+function move(id, direction) {
+  attempt(send(`/api/tasks/${id}/move`, { direction }));
 }
 
 async function taskAction(id, action) {
@@ -2948,9 +2948,9 @@ function fillScopes() {
   const select = $('#order-scope');
   const before = select.value;
   select.replaceChildren(
-    el('option', { value: 'oficina:' }, 'Toda la oficina'),
+    el('option', { value: 'office:' }, 'Toda la oficina'),
     el('optgroup', { label: 'Un área' }, [...status.areas.values()].map((a) => el('option', { value: `area:${a.id}` }, a.name))),
-    el('optgroup', { label: 'Un agente' }, [...status.agents.values()].map((a) => el('option', { value: `agente:${a.id}` }, `${a.name}, ${shortRole(a)}`))),
+    el('optgroup', { label: 'Un agente' }, [...status.agents.values()].map((a) => el('option', { value: `agent:${a.id}` }, `${a.name}, ${shortRole(a)}`))),
   );
   if ([...select.options].some((o) => o.value === before)) select.value = before;
 }

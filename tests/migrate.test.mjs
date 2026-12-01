@@ -17,6 +17,7 @@ async function oldInstall() {
   const w = path.join(root, 'espacios');
   await mkdir(path.join(root, 'equipo', 'versiones'), { recursive: true });
   await mkdir(path.join(root, 'equipo', 'manuales'), { recursive: true });
+  await writeFile(path.join(root, 'equipo', 'manuales', 'bruno.md'), '# Bruno\n');
   await writeFile(path.join(root, 'equipo', 'privado.txt'), 'Proyecto Fénix\n');
   await writeFile(
     path.join(root, 'equipo', 'equipo.json'),
@@ -29,7 +30,7 @@ async function oldInstall() {
       areas: [{ id: 'dir', nombre: 'Dirección', color: '#5B6CFF', tipo: 'direccion' }],
       agentes: [
         { id: 'jefa', nombre: 'Ana', rol: 'Coordina', area: 'dir', tipo: 'ia', coordinador: true, delega_a: ['bruno'], carpeta: `${root}/espacios/dir`, apariencia: { peinado: 'coleta', prenda: 'saco' } },
-        { id: 'bruno', nombre: 'Bruno', rol: 'Redacta', area: 'dir', tipo: 'ia', carpeta: `${root}/espacios/dir/bruno`, herramientas: ['Read', 'Write'] },
+        { id: 'bruno', nombre: 'Bruno', rol: 'Redacta', area: 'dir', tipo: 'ia', carpeta: `${root}/espacios/dir/bruno`, herramientas: ['Read', 'Write'], definicion: 'manuales/bruno.md' },
       ],
       coordinador_por_defecto: 'jefa',
     }),
@@ -75,6 +76,7 @@ test('migration: 0.2 folders, files and fields move to the new names, with a cop
   assert.deepEqual(team.agents[0].delegates_to, ['bruno']);
   assert.equal(team.agents[0].appearance.hairstyle, 'ponytail');
   assert.equal(team.areas[0].type, 'leadership');
+  assert.equal(team.agents[1].definition, 'manuals/bruno.md', 'a manual relative to the team folder follows it');
   assert.equal(team.default_coordinator, 'jefa', 'los ids del equipo son tuyos y no cambian');
   assert.ok((await readdir(path.join(root, 'team', 'versions'))).some((f) => f.startsWith('team-before-0.3-')), 'queda copia del equipo anterior');
   assert.ok(existsSync(path.join(root, 'team', 'manuals')) && existsSync(path.join(root, 'team', 'private.txt')));

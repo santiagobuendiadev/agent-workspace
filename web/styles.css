@@ -646,7 +646,7 @@ select {
 .group > .scheduler-head:first-child h2 {
   margin-top: 0;
 }
-.account {
+.count {
   font-weight: 500;
   color: var(--ink-dim);
 }
@@ -1807,12 +1807,12 @@ summary {
 .group-steps summary::-webkit-details-marker {
   display: none;
 }
-.group-steps summary:hover .account-steps,
-.group-steps[open] .account-steps {
+.group-steps summary:hover .step-count,
+.group-steps[open] .step-count {
   background: var(--accent-soft);
   color: var(--accent);
 }
-.account-steps {
+.step-count {
   display: inline-block;
   margin-left: var(--e2);
   padding: 0 var(--e2);

@@ -30,7 +30,7 @@ export const DENIED_READS = [
   '~/.netrc', '~/.npmrc', '~/.pypirc', '~/.git-credentials', '~/.claude/.credentials.json', '~/Library/Keychains/**',
   '//**/.env', '//**/.env.local', '//**/.env.*.local', '//**/.env.production',
   '//**/*.pem', '//**/*.p12', '//**/id_rsa', '//**/id_ed25519', '//**/kaggle.json',
-  '//**/.cache/machine.key', '//**/secretos.json', '//**/access.token',
+  '//**/.cache/machine.key', '//**/secretos.json', '//**/secrets.json', '//**/access.token', '//**/acceso.token',
 ];
 // What the engine writes on the command line: bare Write/Edit are not «allowed»
 // because they would approve writing to any path; with acceptEdits they are already accepted inside its folders.
@@ -150,6 +150,7 @@ export function createClaudeCodeEngine(options) {
         const minutes = agent.max_minutes ?? maxMinutes;
         const limit = setTimeout(() => {
           child.kill('SIGTERM');
+          setTimeout(() => child.kill('SIGKILL'), 5000).unref();
           finish(reject, new Error(`Se pasó del tiempo máximo (${minutes} min)`));
         }, minutes * 60_000);
         limit.unref();

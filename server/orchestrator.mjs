@@ -17,6 +17,7 @@ import path from 'node:path';
 import { buildPrompt, buildSystem, readDelegation, readReturn, readQuestion, splitQuestion, canDelegate } from './prompts.mjs';
 import { FORBIDDEN_IN_REHEARSAL, saveRehearsal, rehearsalTools, measure } from './rehearsal.mjs';
 import { foldersOfAttachments } from './attachments.mjs';
+import { priorityName } from './labels.mjs';
 
 /** true if `child` is `parent` or is inside it. */
 function isInside(child, parent) {
@@ -446,7 +447,7 @@ export class Orchestrator extends EventEmitter {
     } else if (scope === 'agent') {
       if (!this.agentsById.has(id)) throw new UsageError('No existe ese agente.');
       affected = [this.agentsById.get(id)];
-    } else throw new UsageError('Alcance desconocido (usa oficina, area o agente).');
+    } else throw new UsageError('Alcance desconocido (usa office, area o agent).');
 
     const p = this.pauses;
     if (order === 'resume') {
@@ -614,24 +615,24 @@ export class Orchestrator extends EventEmitter {
       const h = this.tasks.get(hid);
       if (h && !TERMINAL.has(h.status)) h.priority = t.priority;
     }
-    this._note(t, { type: 'status', text: `Prioridad: ${t.priority}.` });
+    this._note(t, { type: 'status', text: `Prioridad: ${priorityName(t.priority)}.` });
     this.schedule();
     return t;
   }
 
   /** Moves a task up or down in its agent's queue. */
-  moveInQueue(id, leadership) {
+  moveInQueue(id, direction) {
     const t = this._task(id);
     if (t.status !== 'pending') throw new UsageError('Solo se pueden mover tareas que están en la fila.');
     const row = this.queueOf(t.agent);
     const i = row.indexOf(t);
-    const j = leadership === 'up' ? i - 1 : i + 1;
+    const j = direction === 'up' ? i - 1 : i + 1;
     if (j < 0 || j >= row.length) return t;
     const neighbor = row[j];
     if (neighbor.priority !== t.priority) t.priority = neighbor.priority;
     [t.order, neighbor.order] = [neighbor.order, t.order];
-    if (t.order === neighbor.order) t.order += leadership === 'up' ? -1 : 1;
-    this._note(t, { type: 'status', text: leadership === 'up' ? 'Subió en la fila.' : 'Bajó en la fila.' });
+    if (t.order === neighbor.order) t.order += direction === 'up' ? -1 : 1;
+    this._note(t, { type: 'status', text: direction === 'up' ? 'Subió en la fila.' : 'Bajó en la fila.' });
     this._note(neighbor, { type: 'status', text: 'Cambió su lugar en la fila.' }, true);
     this.schedule();
     return t;
@@ -1264,7 +1265,7 @@ export class Orchestrator extends EventEmitter {
     if (TERMINAL.has(t.status)) return;
     let detail = 'working';
     if (ev.type === 'thinking') detail = 'thinking';
-    else if (ev.type === 'tool') detail = `herramienta:${ev.tool}|${ev.text ?? ''}`;
+    else if (ev.type === 'tool') detail = `tool:${ev.tool}|${ev.text ?? ''}`;
     else if (ev.type === 'text') detail = 'writing';
     this._setAgent(agent.id, { status: 'working', task: t.id, detail });
     if (ev.type === 'thinking') return;
